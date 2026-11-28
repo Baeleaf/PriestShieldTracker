@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.5 - November 28, 2026
+
+- Add a Shadowform reminder when fighting green-level enemies or harder without Shadowform. It clears when entering Shadowform or leaving combat. Its Edit Mode group appears only while Shadowform is learned and preserves your saved layout when respeccing.
+- Improve Liquid with a smoother animated edge, swirling layers, and more white sparkles near the tip.
+- Add Potion (Simple) and Potion (Ornate), with sloshing liquid, bubbles, and clear glass. The ornate style adds original bronze fittings, engraved end caps, and violet gems.
+- Start fresh shields with a full absorb bar and keep their starting scale through damage. Add optional maximum-health scaling in the Absorb display Edit Mode window.
+- Add separate Hide display text and Keep numbers controls for each shield group. Shadowform has its own text and icon switches.
+- Add Show icon, plain or crossed shield artwork, and Invert countdown to the Shield Ready Edit Mode window. Fix clipped countdown digits while preserving one-decimal formatting.
+- Center the Shield Ready settings preview, include its icon and selected layout, and animate the countdown from 15.0 to 0.0 on a repeating cycle.
+- Improve settings separation with larger headings and dividers, simplify group tooltips, and translate the new controls into all supported languages.
+- Keep Reset appearance limited to style and palette; Reset group restores only the selected group's layout and display options. Preserve existing character settings when updating.
+
 ## 0.3.4 - November 19, 2026
 
 - Add Shadow Word: Death execute-estimate glows on action buttons and matching cooldown manager icons, using the highest learned rank. Glows stay visible through the global cooldown and respect SWD's own cooldown.

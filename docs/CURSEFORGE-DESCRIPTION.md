@@ -37,7 +37,7 @@ Open **Esc > Edit Mode** or type `/pst`. Click either group to change its settin
 
 ![PriestShieldTracker cycling through Classic, Smooth, and Liquid bars with selected color palettes](https://raw.githubusercontent.com/Baeleaf/PriestShieldTracker/main/docs/images/priestshieldtracker-customization.gif)
 
-Choose **Classic**, **Smooth**, or **Liquid** bars and six color palettes, plus **Random**, in **Options > AddOns > PriestShieldTracker**. Bar and text colors can also be adjusted separately. Keep sizing and positioning in Edit Mode.
+Choose **Classic**, **Smooth**, **Liquid**, **Potion (Simple)**, or **Potion (Ornate)** bars and six color palettes, plus **Random**, in **Options > AddOns > PriestShieldTracker**. The Potion styles have sloshing liquid in glass, with an optional ornate bronze frame. Bar and text colors can also be adjusted separately. Keep sizing and positioning in Edit Mode.
 
 **Random** chooses a different palette on login/reload and every 15–30 minutes, waiting until combat and editing finish.
 
@@ -49,7 +49,7 @@ Choose **Classic**, **Smooth**, or **Liquid** bars and six color palettes, plus 
 
 In **Options > AddOns > PriestShieldTracker** (`/pst settings`), turn Weakened Soul icons on party and raid frames on or off and preview their appearance on sample frames.
 
-In **Edit Mode**, click **Shield Ready** or **Absorb display** and use **Enabled** to turn that group on or off. The Shield Ready window also contains **Show crossed-out shield icon**. Disabled groups remain selectable in Edit Mode so you can turn them back on.
+In **Edit Mode**, click **Shield Ready** or **Absorb display** and use **Enabled** to turn that group on or off. The Shield Ready window also has **Show icon**, **With cross / Without cross**, and **Invert countdown**. The settings preview follows those choices. Disabled groups remain selectable in Edit Mode so you can turn them back on.
 
 The **Shadow Word: Death > Enabled** checkbox in AddOns settings controls its icon glow. The estimate ignores resistances, absorbs, and damage reduction.
 
@@ -67,7 +67,7 @@ Cast **Power Word: Shield** on yourself to see the display. Shield yourself outs
 
 ## Installation
 
-Version **0.3.4** supports **WoW Forever 1.60.1**.
+Version **0.3.5** supports **WoW Forever 1.60.1**.
 
 1. Install PriestShieldTracker through the CurseForge app, or download the ZIP from this page.
 2. Extract both included folders into `World of Warcraft/_forever_/Interface/AddOns/`. The small settings importer preserves your previous layout.

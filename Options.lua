@@ -7,15 +7,18 @@ ns.Options = O
 local db, callbacks, panel, canvas, category, picker, pickerSession
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local colorGroups = { bar = { "absorb", "duration" }, text = { "labels", "numbers", "ready", "cross" } }
-local styles = { { "classic", "Classic" }, { "smooth", "Smooth" }, { "liquid", "Liquid" } }
+local styles = { { "classic", "Classic" }, { "smooth", "Smooth" }, { "liquid", "Liquid" }, { "potion", "Potion (Simple)" }, { "potion_ornate", "Potion (Ornate)" } }
 
-local function Label(parent, text, size, x, y, colorKey)
+local function Label(parent, text, size, x, y, colorKey, role)
     local label = parent:CreateFontString(nil, "OVERLAY")
     label:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, colorKey and "OUTLINE" or "")
     if colorKey then label:SetShadowOffset(1, -1) end
     label:SetPoint("TOPLEFT", x, y)
     label:SetText(L[text])
-    if colorKey then A.Text(label, colorKey) end
+    if colorKey then
+        A.Text(label, colorKey)
+        A.DisplayText(label, role or (colorKey == "numbers" and "number" or "label"), colorKey == "ready" and "weakenedSoul" or "shield")
+    end
     return label
 end
 
@@ -106,6 +109,19 @@ function O.Refresh()
     panel.textColor.swatch:SetColorTexture(A.Color("numbers"))
     panel.groupFrames:SetChecked(db.groupFrames.enabled)
     panel.executeEnabled:SetChecked(db.executeEnabled)
+    local ready = db.groupOptions.weakenedSoul
+    local sampleScale = math.min(1, 376 / A.ReadyGeometry(ready, 1).width)
+    local sampleRight = A.ReadyGeometry(ready, sampleScale).contentWidth / 2
+    for _, entry in ipairs({ {panel.sampleReadyLabel, "label"}, {panel.sampleReadyNumber, "number"}, {panel.sampleReadyIcon, "icon"} }) do
+        A.PlaceReadyPart(entry[1], entry[2], ready, panel.sample, "TOP", sampleRight, -40, sampleScale)
+    end
+    panel.sampleReadyLabel:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", ready.fontSize * sampleScale, "OUTLINE")
+    panel.sampleReadyNumber:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 18 * ready.fontSize / 16 * sampleScale, "OUTLINE")
+    panel.sampleReadyIcon:SetShown(ready.enabled and ready.showIcon)
+    panel.sampleReadyCross:SetShown(ready.enabled and ready.showIcon and ready.crossIcon)
+    panel.sampleReadyCross:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", ready.iconSize * 1.1 * sampleScale, "OUTLINE")
+    panel.sampleReadyLabel:SetShown(ready.enabled); panel.sampleReadyNumber:SetShown(ready.enabled)
+    A.UpdateTextVisibility()
     panel.groupOthers:SetChecked(ns.Native.ShowsOthers())
     panel.groupCorner:SetDefaultText(L[({ tl = "Top left", tr = "Top right", bl = "Bottom left", br = "Bottom right", c = "Center" })[db.groupFrames.corner]])
     panel.groupSize:SetDefaultText(string.format(L["%d px"], db.groupFrames.size))
@@ -124,6 +140,7 @@ end
 local function EditLayout(toggle)
     if InCombatLockdown() then callbacks.print("Open Edit Mode after combat."); return end
     O.ClosePicker()
+    ns.Shadowform.CancelPreview()
     if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end
     if toggle then callbacks.toggleEdit() else callbacks.edit() end
 end
@@ -136,51 +153,75 @@ local function BuildPage()
     scroll:SetPoint("TOPLEFT", 0, -4)
     scroll:SetPoint("BOTTOMRIGHT", -28, ns.IsEnglish and 30 or 64)
     panel = CreateFrame("Frame", "PriestShieldTrackerOptions", scroll)
-    panel:SetSize(560, 916 + translatedOffset)
+    panel:SetSize(560, 1056 + translatedOffset)
     scroll:SetScrollChild(panel)
     panel.widgets = {}
     Label(panel, "PriestShieldTracker", 22, 20, -16)
     local intro = Label(panel, "Choose your look here. Move and resize the display in Edit Mode.", 12, 20, -49)
     intro:SetWidth(400); intro:SetJustifyH("LEFT")
     local sample = CreateFrame("Frame", nil, panel)
-    sample:SetPoint("TOPLEFT", 20, -82); sample:SetSize(400, 85)
+    panel.sample = sample
+    sample:SetPoint("TOPLEFT", 20, -82); sample:SetSize(400, 126)
     local backdrop = sample:CreateTexture(nil, "BACKGROUND")
     backdrop:SetAllPoints(); backdrop:SetColorTexture(0.025, 0.02, 0.04, 0.9)
     Label(sample, "Preview", 11, 12, -8)
-    Label(sample, L["Shield Ready"] .. "  8.2", 14, 150, -8, "ready")
+    panel.sampleReadyLabel = Label(sample, "Shield Ready", 14, 150, -8, "ready")
+    panel.sampleReadyNumber = Label(sample, "15.0", 14, 320, -8, "ready", "number")
+    panel.sampleReadyIcon = sample:CreateTexture(nil, "ARTWORK")
+    panel.sampleReadyIcon:SetTexture("Interface\\Icons\\Spell_Holy_PowerWordShield")
+    panel.sampleReadyIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    panel.sampleReadyCross = Label(sample, "X", 22, 0, 0)
+    panel.sampleReadyCross:ClearAllPoints(); panel.sampleReadyCross:SetPoint("CENTER", panel.sampleReadyIcon, "CENTER")
+    A.Text(panel.sampleReadyCross, "cross")
+
     local meter = CreateFrame("StatusBar", nil, sample)
-    meter:SetSize(376, 22); meter:SetPoint("TOPLEFT", 12, -31)
+    meter:SetSize(376, 22); meter:SetPoint("TOPLEFT", 12, -66)
     meter:SetStatusBarTexture(WHITE); meter:SetMinMaxValues(0, 1500)
     A.Attach(meter, "absorb"); A.Layout(meter, 376, 22)
+    meter.fluidDemo = true
     panel.previewAbsorb = meter
     local textLayer = CreateFrame("Frame", nil, meter)
     textLayer:SetAllPoints(); textLayer:SetFrameLevel(meter:GetFrameLevel() + 3)
-    Label(textLayer, "Absorb", 12, 6, -4, "labels")
+    meter.absorbLabel = Label(textLayer, "Absorb", 12, 6, -4, "labels")
     local amount = Label(textLayer, "", 12, 315, -4, "numbers")
     local duration = CreateFrame("StatusBar", nil, sample)
-    duration:SetSize(376, 3); duration:SetPoint("TOPLEFT", 12, -56)
+    duration:SetSize(376, 3); duration:SetPoint("TOPLEFT", 12, -94)
     duration:SetStatusBarTexture(WHITE); duration:SetMinMaxValues(0, 30); duration:SetValue(22)
     A.Attach(duration, "duration")
-    Label(sample, "Shield expires in", 11, 12, -64, "labels")
-    Label(sample, "22.0", 11, 347, -64, "numbers")
-    local function UpdateSample()
+    Label(sample, "Shield expires in", 11, 12, -102, "labels")
+    Label(sample, "22.0", 11, 347, -102, "numbers")
+    local sampleStarted, sampleElapsed = GetTime(), 0
+    local function UpdateSample(_, delta)
+        if delta then
+            sampleElapsed = sampleElapsed + delta
+            if sampleElapsed < 0.05 then return end
+            sampleElapsed = 0
+        end
+        local remaining = math.max(0, 15 - (GetTime() - sampleStarted) % 15.8)
+        panel.sampleReadyNumber:SetFormattedText("%.1f", remaining)
         local value = 1400 - math.floor((GetTime() % 12) / 2) * 180
+        meter:SetMinMaxValues(0, db.groupOptions.shield.healthScale and 3000 or 1400)
         A.SetValue(meter, value); amount:SetFormattedText("%.0f", value)
     end
     UpdateSample()
     sample:SetScript("OnUpdate", UpdateSample)
-    panel.style = Dropdown("Bar style", -190, styles, function() return db.appearance.style end,
+    sample:SetScript("OnShow", function() sampleStarted, sampleElapsed = GetTime(), 0; UpdateSample() end)
+    local appearanceRule = panel:CreateTexture(nil, "ARTWORK")
+    appearanceRule:SetPoint("TOPLEFT", 20, -220); appearanceRule:SetSize(400, 1)
+    appearanceRule:SetColorTexture(0.5, 0.4, 0.7, 0.55)
+    Label(panel, "Appearance", 18, 20, -236)
+    panel.style = Dropdown("Bar style", -268, styles, function() return db.appearance.style end,
         function(value) db.appearance.style = value; A.Apply() end,
-        "Choose a Classic solid bar, a Smooth bar, or an animated Liquid bar. The preview shows your choice.")
+        "Choose a bar style. The preview shows your choice.")
     local palettes = {}
     for _, name in ipairs(A.presetNames) do palettes[#palettes + 1] = { name, name } end
     palettes[#palettes + 1] = { "Random", "Random" }
-    panel.palette = Dropdown("Color palette", -234, palettes, function() return db.appearance.preset end,
+    panel.palette = Dropdown("Color palette", -312, palettes, function() return db.appearance.preset end,
         function(value) A.Preset(value) end,
         "Choose matching bar and text colors. You can adjust them with Bar color and Text color.")
-    Label(panel, "Custom colors", 13, 20, -285)
-    panel.barColor = Button("Bar color", 200, -278, 105, function() ChooseColor("bar") end)
-    panel.textColor = Button("Text color", 315, -278, 105, function() ChooseColor("text") end)
+    Label(panel, "Custom colors", 13, 20, -363)
+    panel.barColor = Button("Bar color", 200, -356, 105, function() ChooseColor("bar") end)
+    panel.textColor = Button("Text color", 315, -356, 105, function() ChooseColor("text") end)
     O.Tooltip(panel.barColor, "Bar color", "Change the fill color of both your absorb bar and shield expiration bar.")
     O.Tooltip(panel.textColor, "Text color", "Change the labels, numbers, Shield Ready text, and crossed-out shield mark together.")
     for _, button in ipairs({ panel.barColor, panel.textColor }) do
@@ -201,34 +242,43 @@ local function BuildPage()
         O.Tooltip(check, caption, description)
         return check
     end
-    Label(panel, "Party and raid frames", 14, 20, -324)
-    panel.groupFrames = Check("Show Weakened Soul icons", 16, -348, function(value) db.groupFrames.enabled = value end,
+    local contentOffset = translatedOffset + 116
+    local function Section(caption, y)
+        local rule = panel:CreateTexture(nil, "ARTWORK")
+        rule:SetPoint("TOPLEFT", 20, y + 16); rule:SetSize(400, 1)
+        rule:SetColorTexture(0.5, 0.4, 0.7, 0.55)
+        local heading = Label(panel, caption, 18, 20, y)
+        panel.sections = panel.sections or {}
+        panel.sections[caption] = { heading = heading, divider = rule }
+    end
+    Section("Party and raid frames", -438)
+    panel.groupFrames = Check("Show Weakened Soul icons", 16, -470, function(value) db.groupFrames.enabled = value end,
         "Show Weakened Soul on Blizzard party and raid frames after you shield someone. The countdown shows when they can receive another shield.")
-    panel.groupOthers = Check("Include other priests", ns.IsEnglish and 260 or 16, -348 - translatedOffset, function(value) db.groupFrames.showOthers = value end,
+    panel.groupOthers = Check("Include other priests", ns.IsEnglish and 260 or 16, -354 - contentOffset, function(value) db.groupFrames.showOthers = value end,
         function()
             if ns.Native.strategy == "all" then
                 return "Weakened Soul from every priest is already included accurately. Yours have a red border; other priests' have a purple border."
             end
             return "Also show Weakened Soul from other priests, with a purple border. Yours have a red border. Off by default because some other debuffs can look like their Weakened Soul."
         end, 160)
-    panel.groupFrameNote = Label(panel, "", 11, 20, -381 - translatedOffset)
+    panel.groupFrameNote = Label(panel, "", 11, 20, -387 - contentOffset)
     panel.groupFrameNote:SetWidth(400); panel.groupFrameNote:SetJustifyH("LEFT")
-    panel.groupCorner = Dropdown("Icon position", -430 - translatedOffset,
+    panel.groupCorner = Dropdown("Icon position", -428 - contentOffset,
         { { "tr", "Top right" }, { "tl", "Top left" }, { "br", "Bottom right" }, { "bl", "Bottom left" }, { "c", "Center" } },
         function() return db.groupFrames.corner end, function(value) db.groupFrames.corner = value; ns.GroupFrames.Configure() end,
         "Choose the corner or center of each party or raid frame where the Weakened Soul icon appears.")
-    panel.groupSize = Dropdown("Icon size", -466 - translatedOffset, { { 12, "12 px" }, { 16, "16 px" }, { 20, "20 px" }, { 24, "24 px" }, { 32, "32 px" } },
+    panel.groupSize = Dropdown("Icon size", -464 - contentOffset, { { 12, "12 px" }, { 16, "16 px" }, { 20, "20 px" }, { 24, "24 px" }, { 32, "32 px" } },
         function() return db.groupFrames.size end, function(value) db.groupFrames.size = value; ns.GroupFrames.Configure() end,
         "Set the size of the Weakened Soul icons on party and raid frames. The sample frames below update immediately.")
-    panel.groupTime = Dropdown("Countdown", -502 - translatedOffset, { { "seconds", "Seconds (5s)" }, { "number", "Number (5)" }, { "icon", "Icon only" } },
+    panel.groupTime = Dropdown("Countdown", -500 - contentOffset, { { "seconds", "Seconds (5s)" }, { "number", "Number (5)" }, { "icon", "Icon only" } },
         function() return db.groupFrames.timeFormat end, function(value) db.groupFrames.timeFormat = value; ns.GroupFrames.Configure() end,
         "Show seconds with an s, just the number, or only the icon and its cooldown swipe.")
-    panel.groupSoon = Dropdown("Turn green at", -538 - translatedOffset, { { 0, "Off" }, { 1, "1 second" }, { 2, "2 seconds" }, { 3, "3 seconds" }, { 5, "5 seconds" } },
+    panel.groupSoon = Dropdown("Turn green at", -536 - contentOffset, { { 0, "Off" }, { 1, "1 second" }, { 2, "2 seconds" }, { 3, "3 seconds" }, { 5, "5 seconds" } },
         function() return db.groupFrames.soonReady end, function(value) db.groupFrames.soonReady = value; ns.GroupFrames.Configure() end,
         "Turn the countdown text green when less than this much time remains before the player can receive another shield. Off keeps it white; Icon only hides the text.")
-    Label(panel, "Raid frame preview", 14, 20, -576 - translatedOffset)
+    Label(panel, "Raid frame preview", 14, 20, -582 - contentOffset)
     local raidSample = CreateFrame("Frame", nil, panel)
-    raidSample:SetPoint("TOPLEFT", 20, -602 - translatedOffset); raidSample:SetSize(400, 94)
+    raidSample:SetPoint("TOPLEFT", 20, -608 - contentOffset); raidSample:SetSize(400, 94)
     panel.raidPreview = {}
     for index, key in ipairs({ "mine", "others" }) do
         local card = CreateFrame("Frame", nil, raidSample)
@@ -254,22 +304,22 @@ local function BuildPage()
         if sampleElapsed < 0.1 then return end
         sampleElapsed = 0; panel.updateRaidPreview()
     end)
-    Label(panel, "Shadow Word: Death", 14, 20, -724 - translatedOffset)
-    panel.executeEnabled = Check("Enabled", 20, -746 - translatedOffset, function(value)
+    Section("Shadow Word: Death", -852 - translatedOffset)
+    panel.executeEnabled = Check("Enabled", 20, -768 - contentOffset, function(value)
         db.executeEnabled = value
         callbacks.layout(); O.Refresh()
     end, "Show the Shadow Word: Death glow on action buttons and cooldown manager icons.", 100)
-    panel.executeNote = Label(panel, "Ignores resistances, absorbs, and damage reduction.", 11, 20, -782 - translatedOffset)
+    panel.executeNote = Label(panel, "Ignores resistances, absorbs, and damage reduction.", 11, 20, -804 - contentOffset)
     panel.executeNote:SetWidth(400); panel.executeNote:SetJustifyH("LEFT")
-    panel.editButton = Button("Edit layout", 20, -832 - translatedOffset, 190, EditLayout)
-    panel.resetButton = Button("Reset appearance", 230, -832 - translatedOffset, 190, function()
-        O.ClosePicker(); db.appearance.style = "liquid"; A.Preset("Soul")
-        db.groupOptions.weakenedSoul.showIcon = true
+    panel.editButton = Button("Edit layout", 20, -852 - contentOffset, 190, EditLayout)
+    panel.resetButton = Button("Reset appearance", 230, -852 - contentOffset, 190, function()
+        O.ClosePicker(); db.appearance.style = "liquid"
+        A.Preset("Soul")
         callbacks.layout(); O.Refresh()
     end)
     O.Tooltip(panel.editButton, "Edit layout", "Move and resize each personal display group. Click a group to turn it on or off with its Enabled checkbox.")
-    O.Tooltip(panel.resetButton, "Reset appearance", "Restore Liquid bars, the Soul palette, and the crossed-out shield icon. Your layout and enabled groups stay as they are.")
-    panel.hint = Label(panel, "", 11, 20, -874 - translatedOffset)
+    O.Tooltip(panel.resetButton, "Reset appearance", "Restore Liquid bars and the Soul palette. Edit Mode settings stay as they are.")
+    panel.hint = Label(panel, "", 11, 20, -894 - contentOffset)
     -- Keep the version visible at the bottom of the pane while content scrolls.
     local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(addonName, "Version")
         or (GetAddOnMetadata and GetAddOnMetadata(addonName, "Version")) or L["Unknown"]
@@ -286,9 +336,12 @@ local function BuildPage()
         panel.translationNote:SetTextColor(0.75, 0.75, 0.75)
     end
     panel:SetScript("OnShow", O.Refresh)
-    panel:SetScript("OnHide", O.ClosePicker)
+    local function ClosePage()
+        O.ClosePicker(); ns.Shadowform.CancelPreview()
+    end
+    panel:SetScript("OnHide", ClosePage)
     canvas:SetScript("OnShow", O.Refresh)
-    canvas:SetScript("OnHide", O.ClosePicker)
+    canvas:SetScript("OnHide", ClosePage)
     A.Apply()
 end
 
@@ -302,6 +355,7 @@ end
 function O.Toggle()
     if panel and panel:IsVisible() and SettingsPanel and SettingsPanel:IsShown() then
         O.ClosePicker()
+        ns.Shadowform.CancelPreview()
         HideUIPanel(SettingsPanel)
     else
         O.Open()

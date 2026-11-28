@@ -37,9 +37,13 @@ Open **Esc > Edit Mode** or type `/pst`. Click either group to change its settin
 
 ![PriestShieldTracker cycling through Classic, Smooth, and Liquid bars with selected color palettes](docs/images/priestshieldtracker-customization.gif)
 
-Choose **Classic**, **Smooth**, or **Liquid** bars and six color palettes, plus **Random**, in **Options > AddOns > PriestShieldTracker**. Bar and text colors can also be adjusted separately. Keep sizing and positioning in Edit Mode.
+Choose **Classic**, **Smooth**, **Liquid**, **Potion (Simple)**, or **Potion (Ornate)** bars and six color palettes, plus **Random**, in **Options > AddOns > PriestShieldTracker**. Liquid combines swirls and sparkles with a soft animated edge. Both Potion styles hold sloshing liquid inside glass; Ornate adds bronze fittings, engraved end caps, and violet gems. Movement and absorb changes stir the surface. Bar and text colors can also be adjusted separately. Adjust shield and Shadowform reminder sizing and positioning in Edit Mode. The reminder group appears only when Shadowform is learned. The settings Shield Ready preview is centered and loops from 15.0 down to 0.0.
 
 **Random** chooses a different palette on login/reload and every 15–30 minutes, waiting until combat and editing finish.
+
+In **Edit Mode**, each shield group has its own **Hide display text** and **Keep numbers** controls. Hide the labels while keeping absorb amounts and countdowns, or turn numbers off too. Shadowform has its own text and icon switches. These choices apply to every bar style.
+
+Fresh shields use a full absorb bar by default, then drain as absorption is consumed. Enable **Scale absorb bar to maximum health** in the **Absorb display** Edit Mode window for a health-based scale instead.
 
 **Left-click** the minimap shield to open or close settings. **Right-click** to open or close Edit Mode.
 
@@ -49,7 +53,7 @@ Choose **Classic**, **Smooth**, or **Liquid** bars and six color palettes, plus 
 
 In **Options > AddOns > PriestShieldTracker** (`/pst settings`), turn Weakened Soul icons on party and raid frames on or off and preview their appearance on sample frames.
 
-In **Edit Mode**, click **Shield Ready** or **Absorb display** and use **Enabled** to turn that group on or off. The Shield Ready window also contains **Show crossed-out shield icon**. Disabled groups remain selectable in Edit Mode so you can turn them back on.
+In **Edit Mode**, click **Shield Ready** or **Absorb display** and use **Enabled** to turn that group on or off. The Shield Ready window also has **Show icon**, **With cross / Without cross**, and **Invert countdown**. The settings preview follows those choices. Disabled groups remain selectable in Edit Mode so you can turn them back on.
 
 The **Shadow Word: Death > Enabled** checkbox in AddOns settings controls its icon glow. The estimate ignores resistances, absorbs, and damage reduction.
 
@@ -67,7 +71,7 @@ Cast **Power Word: Shield** on yourself to see the display. Shield yourself outs
 
 ## Installation
 
-Version **0.3.4** supports **WoW Forever 1.60.1**.
+Version **0.3.5** supports **WoW Forever 1.60.1**.
 
 1. Download the PriestShieldTracker ZIP from [GitHub Releases](https://github.com/Baeleaf/PriestShieldTracker/releases).
 2. Extract both included folders into `World of Warcraft/_forever_/Interface/AddOns/`. The small settings importer preserves your previous layout.

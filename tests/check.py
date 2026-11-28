@@ -18,6 +18,7 @@ GROUP_NATIVE = (ROOT / "GroupAuraNative.lua").read_text(encoding="utf-8")
 GROUP_FRAMES = (ROOT / "GroupFrames.lua").read_text(encoding="utf-8")
 EXECUTE = (ROOT / "Execute.lua").read_text(encoding="utf-8")
 ACTION_GLOW = (ROOT / "ActionGlow.lua").read_text(encoding="utf-8")
+SHADOWFORM = (ROOT / "Shadowform.lua").read_text(encoding="utf-8")
 STUBS = r'''
 frames = {}
 messages = {}
@@ -171,7 +172,7 @@ function Frame:SetPoint(...)
     RequireWritable(self)
     table.insert(self.points, {...})
 end
-function Frame:ClearAllPoints() RequireWritable(self); self.points = {} end
+function Frame:ClearAllPoints() RequireWritable(self); self.points = {}; self.allPoints = nil end
 function Frame:SetStatusBarTexture(v)
     self.texture = self:CreateTexture(nil, "ARTWORK")
 end
@@ -189,6 +190,9 @@ function Frame:SetBlendMode(value) self.blend = value end
 function Frame:SetTexture(value) self.asset = value end
 function Frame:SetTexCoord(...) self.texCoord = {...} end
 function Frame:SetFont(font, size, flags) RequireWritable(self); self.fontSize = size; self.fontFlags = flags end
+function Frame:SetWordWrap(value) RequireWritable(self); self.wordWrap = value end
+function Frame:SetNonSpaceWrap(value) RequireWritable(self); self.nonSpaceWrap = value end
+function Frame:SetMaxLines(value) RequireWritable(self); self.maxLines = value end
 function Frame:SetTextColor(...) RequireWritable(self); self.textColor = {...} end
 function Frame:SetShadowOffset(...) self.shadowOffset = {...} end
 function Frame:SetJustifyH(value) self.justifyH = value end
@@ -250,6 +254,14 @@ function Frame:GetCenter() return 1200, 700 end
 function Frame:GetEffectiveScale() return self.scale or 1 end
 function Frame:GetEffectiveAlpha() if self.alpha == nil then return 1 else return self.alpha end end
 function Frame:CreateTexture() return CreateFrame("Texture", nil, self) end
+function Frame:CreateMaskTexture() return CreateFrame("MaskTexture", nil, self) end
+function Frame:AddMaskTexture(mask)
+    RequireWritable(self); assert(mask.kind == "MaskTexture")
+    self.masks = self.masks or {}; self.masks[mask] = true
+end
+function Frame:RemoveMaskTexture(mask)
+    RequireWritable(self); if self.masks then self.masks[mask] = nil end
+end
 function Frame:CreateFontString() return CreateFrame("FontString", nil, self) end
 function Frame:SetDurationBar(v, opts)
     assert(v.parent == self and opts.direction == Enum.StatusBarTimerDirection.RemainingTime)
@@ -396,6 +408,7 @@ def new(setup=""):
     lua.execute(ACCESS, "PriestShieldTracker", namespace)
     lua.execute(COMPATIBILITY, "PriestShieldTracker", namespace)
     lua.execute(APPEARANCE, "PriestShieldTracker", namespace)
+    lua.globals().appearanceModule = namespace.Appearance
     lua.execute(GROUP_NATIVE, "PriestShieldTracker", namespace)
     lua.execute(GROUP_FRAMES, "PriestShieldTracker", namespace)
     lua.execute(OPTIONS, "PriestShieldTracker", namespace)
@@ -403,11 +416,13 @@ def new(setup=""):
     lua.globals().actionGlowModule = namespace.ActionGlow
     lua.execute(EXECUTE, "PriestShieldTracker", namespace)
     lua.globals().executeModule = namespace.Execute
+    lua.execute(SHADOWFORM, "PriestShieldTracker", namespace)
+    lua.globals().shadowformModule = namespace.Shadowform
     lua.execute(SOURCE, "PriestShieldTracker", namespace)
     lua.execute('''Fire("PLAYER_LOGIN"); hud = PriestShieldTrackerHUD
 for _, f in ipairs(frames) do
     if f.parts then sample = f end
-    if f.kind == "StatusBar" and f.absorbLabel and not f.parent.parts then bar = f end
+    if f.kind == "StatusBar" and f.absorbLabel and f.amountText and not f.parent.parts then bar = f end
 end
 ''')
     return lua
@@ -426,7 +441,7 @@ def case(name, setup, assertions):
 
 case("fresh initialization and native timer ownership", "", r'''
 assert(hud.mouse == false)
-assert(bar.value == 0 and bar.maximum == 2400)
+assert(bar.value == 0 and bar.maximum == 1)
 local ct = Find("AuraContainer")
 assert(ct.unit == "player" and ct.enabled)
 assert(ct.slots.weakenedSoul.filter == "HARMFUL|PLAYER")
@@ -462,7 +477,7 @@ assert(bar.maximum == 1100 and bar.value == 600)
 ''')
 case("login during combat without calibration", "absorb = secret; combat = true", r'''
 assert(rawequal(bar.value, secret))
-assert(bar.maximum == 2400)
+assert(rawequal(bar.maximum, secret))
 assert(PriestShieldTrackerDB.reference == nil)
 ''')
 case("active shield on reload retains calibration", "PriestShieldTrackerDB = { reference = 1100 }; absorb = 500", r'''
@@ -554,7 +569,7 @@ debuffHandle.scripts.OnDragStop(debuffHandle)
 local ws = ct.slots.weakenedSoul.button
 local label = FindText(ws, "Shield Ready")
 assert(label.points[1][4] == -46 and label.points[1][5] == 27)
-assert(ws.durationText.points[1][4] == -208 and ws.durationText.points[1][5] == 27)
+assert(ws.durationText.points[1][4] == -164 and ws.durationText.points[1][5] == 27)
 assert(PriestShieldTrackerDB.groups.shield.x == 30)
 assert(ct.slots.weakenedSoul.button.durationText.parent == ct.slots.weakenedSoul.button)
 assert(ct.slots.shield.button.durationText.parent == ct.slots.shield.button)
@@ -585,7 +600,7 @@ PriestShieldTrackerDB = { groups = { weakenedSoul = { x = 35, y = -20 },
 local ct = Find("AuraContainer")
 local timer = ct.slots.weakenedSoul.button.durationText
 local duration = ct.slots.shield.button.durationBar
-assert(timer.points[1][4] == -153 and timer.points[1][5] == -33)
+assert(timer.points[1][4] == -109 and timer.points[1][5] == -33)
 assert(duration.points[1][4] == -40 and duration.points[1][5] == -63)
 Command("unlock")
 local matched = false
@@ -638,31 +653,31 @@ assert(PriestShieldTrackerDB.positions == nil)
 local ct = Find("AuraContainer")
 local ws, shield = ct.slots.weakenedSoul.button, ct.slots.shield.button
 local label = FindText(ws, "Shield Ready")
-assert(label.points[1][4] == 9 and ws.durationText.points[1][4] == -153)
+assert(label.points[1][4] == 9 and ws.durationText.points[1][4] == -109)
 assert(label.points[1][5] == -23 and ws.durationText.points[1][5] == -23)
 assert(bar.points[1][4] == -40 and shield.durationText.points[1][4] == -40)
 assert(shield.durationText.points[1][5] == -71)
 ''')
-case("Shield Ready label aligns right and countdown aligns left", "", r'''
+case("Shield Ready uses padded right-aligned text boxes without clipping", "", r'''
 local ct = Find("AuraContainer")
 local ws = ct.slots.weakenedSoul.button
 local label = FindText(ws, "Shield Ready")
 assert(label and label.justifyH == "RIGHT" and ws.spellName == nil)
 assert(label.points[1][1] == "RIGHT" and label.points[1][3] == "TOPRIGHT")
-assert(ws.durationText.justifyH == "LEFT")
-assert(ws.durationText.points[1][1] == "LEFT" and ws.durationText.points[1][3] == "TOPRIGHT")
-assert(ws.durationText.points[1][4] == -188 and label.width == 112)
+assert(ws.durationText.justifyH == "RIGHT")
+assert(ws.durationText.points[1][1] == "RIGHT" and ws.durationText.points[1][3] == "TOPRIGHT")
+assert(ws.durationText.points[1][4] == -144 and label.width == 112)
 local icon
 for _, f in ipairs(frames) do
     if f.parent == ws and f.asset == "Interface\\Icons\\Spell_Holy_PowerWordShield" then icon = f end
 end
 assert(icon and icon.width == 20 and icon.height == 20)
-assert(icon.points[1][1] == "LEFT" and icon.points[1][2] == label and icon.points[1][3] == "RIGHT" and icon.points[1][4] == 6)
+assert(icon.points[1][1] == "RIGHT" and icon.points[1][2] == hud and icon.points[1][3] == "TOPRIGHT" and icon.points[1][4] == 0)
 local cross = FindText(ws, "X")
 assert(cross and cross.points[1][2] == icon)
 assert(sample.readyIcon.asset == icon.asset and sample.readyCross.text == "X")
 assert(sample.ws.text == "Shield Ready" and sample.ws.justifyH == "RIGHT")
-assert(sample.wsTime.justifyH == "LEFT" and sample.wsTime.points[1][1] == "LEFT")
+assert(sample.wsTime.justifyH == "RIGHT" and sample.wsTime.points[1][1] == "RIGHT")
 ''')
 case("absorb polling repairs missed or early damage events", "", r'''
 absorb = 158; Fire("UNIT_ABSORB_AMOUNT_CHANGED")
@@ -688,7 +703,7 @@ combat = false; absorb = 20; Fire("PLAYER_REGEN_ENABLED")
 assert(sample:IsVisible() and sample.absorb.value == 1100 and bar.value == 20)
 absorb = 12; Tick(0.1); assert(bar.value == 12 and sample.absorb.value == 1100)
 ''')
-case("maximum health updates uncalibrated absorb scale", "absorb = secret", r'''
+case("maximum health updates the optional health-based absorb scale", 'absorb = secret; PriestShieldTrackerDB={appearance={healthScale=true}}', r'''
 healthMaximum = 5200; Fire("UNIT_MAXHEALTH")
 assert(bar.maximum == 5200 and rawequal(bar.value, secret))
 ''')
@@ -709,7 +724,7 @@ assert(hud.moveHint.text == "Move entire display  |  Click a group for settings"
 case("repeated combat polling never writes protected aura widgets", "combat = true; absorb = secret", r'''
 assert(not bar.nativeOwned and not bar.amountText.nativeOwned)
 for i = 1, 200 do Tick(0.1) end
-assert(rawequal(bar.value, secret) and bar.maximum == healthMaximum)
+assert(rawequal(bar.value, secret) and rawequal(bar.maximum, secret))
 assert(rawequal(bar.amountText.formattedValue, secret))
 absorb = secretZero; Tick(0.1); assert(not bar:IsRendered())
 ''')
@@ -761,8 +776,8 @@ local ws = Find("AuraContainer").slots.weakenedSoul.button
 local label = FindText(ws, "Shield Ready")
 assert(label.fontSize == 30 and ws.durationText.fontSize == 33.75)
 assert(label.points[1][4] == -51)
-assert(sample.readyIcon.width == 42 and sample.readyIcon.points[1][3] == "RIGHT")
-assert(sample.readyIcon.points[1][4] == 9)
+assert(sample.readyIcon.width == 42 and sample.readyIcon.points[1][3] == "TOPRIGHT")
+assert(sample.readyIcon.points[1][4] == 0)
 assert(controls.showIcon:IsVisible() and PriestShieldTrackerEditSettings.appearanceButton == nil)
 ''')
 case("clicking absorb group selects independent size and text controls", "EnableNativeEditMode()", r'''
@@ -878,8 +893,8 @@ case("palette colors reach preview live bars and native aura-owned text", "", r'
 Command("settings")
 PriestShieldTrackerOptions.palette:Choose("Holy")
 assert(PriestShieldTrackerDB.appearance.preset == "Holy")
-assert(bar.liquid.rows[1].body.vertexColor[1] == 0.95)
-assert(sample.absorb.liquid.rows[1].body.vertexColor[1] == 0.95)
+assert(bar.liquid.body.vertexColor[1] == 0.95)
+assert(sample.absorb.liquid.body.vertexColor[1] == 0.95)
 local shield = Find("AuraContainer").slots.shield.button
 assert(shield.durationBar.barColor[1] == 1 and shield.durationBar.barColor[2] == 0.84)
 assert(FindText(shield, "Shield expires in").textColor[3] == 0.77)
@@ -1006,27 +1021,23 @@ case("minimap restores saved position and repairs invalid angles", "PriestShield
 assert(PriestShieldTrackerDB.minimapAngle == 30)
 assert(math.abs(PriestShieldTrackerMinimapButton.points[1][5] - 39) < 0.001)
 ''')
-case("icon visibility lives only in Shield Ready Edit Mode and reset preserves it", "EnableNativeEditMode()", r'''
-Command("settings")
-assert(PriestShieldTrackerOptions.showIcon == nil)
+case("icon visibility belongs to its Edit Mode group and group reset restores it", "EnableNativeEditMode()", r'''
+Command("settings"); assert(PriestShieldTrackerOptions.showIcon == nil)
 PriestShieldTrackerOptions.editButton.scripts.OnClick()
 local check = PriestShieldTrackerEditSettings.controls.showIcon
-assert(check:IsVisible() and check:GetChecked())
 check:SetChecked(false); check.scripts.OnClick(check)
-assert(not PriestShieldTrackerDB.groupOptions.weakenedSoul.showIcon)
-assert(not sample.readyIcon.shown and not sample.readyCross.shown)
-PriestShieldTrackerEditSettings.resetButton.scripts.OnClick()
 assert(not PriestShieldTrackerDB.groupOptions.weakenedSoul.showIcon and not sample.readyIcon.shown)
+PriestShieldTrackerEditSettings.resetButton.scripts.OnClick()
+assert(PriestShieldTrackerDB.groupOptions.weakenedSoul.showIcon and sample.readyIcon.shown)
 ClickGroup("shield"); assert(not check:IsVisible())
-check:SetChecked(true); check.scripts.OnClick(check)
-assert(not PriestShieldTrackerDB.groupOptions.weakenedSoul.showIcon)
-ClickGroup("weakenedSoul"); assert(not check:GetChecked())
-check:SetChecked(true); check.scripts.OnClick(check)
-assert(sample.readyIcon.shown and sample.readyCross.shown)
+check:SetChecked(false); check.scripts.OnClick(check)
+assert(PriestShieldTrackerDB.groupOptions.weakenedSoul.showIcon)
+ClickGroup("weakenedSoul"); assert(check:GetChecked())
 combat = true; Fire("PLAYER_REGEN_DISABLED")
 check:SetChecked(false); check.scripts.OnClick(check)
 assert(PriestShieldTrackerDB.groupOptions.weakenedSoul.showIcon)
 ''')
+
 case("simplified bar color edits both bars and Cancel restores their distinct colors", "", r'''
 ColorPickerFrame = CreateFrame("Frame", "ColorPickerFrame", UIParent)
 function ColorPickerFrame:SetupColorPickerAndShow(info) self.info = info; self:Show() end
@@ -1337,10 +1348,12 @@ for _, widget in ipairs(panel.widgets) do
     widget.scripts.OnLeave(widget); assert(not GameTooltip.shown)
 end
 panel.editButton.scripts.OnClick()
-for _, control in pairs(PriestShieldTrackerEditSettings.controls) do
-    control.scripts.OnEnter(control)
-    assert(GameTooltip.shown and #GameTooltip.description > 15)
-    control.scripts.OnLeave(control)
+for key, control in pairs(PriestShieldTrackerEditSettings.controls) do
+    if key ~= "hideText" and key ~= "crossOn" and key ~= "crossOff" then
+        control.scripts.OnEnter(control)
+        assert(GameTooltip.shown and #GameTooltip.description > 15)
+        control.scripts.OnLeave(control)
+    else assert(control.scripts.OnEnter == nil) end
 end
 ''')
 case("saved disabled groups remain configurable and preview safe under aura locks", GROUP_SETUP + r'''
@@ -1348,7 +1361,7 @@ PriestShieldTrackerDB = { groupOptions = { weakenedSoul = { enabled = false }, s
 ''', r'''
 Command("edit")
 for _, frame in ipairs(frames) do
-    if frame.groupKey then assert(frame:IsVisible() and frame.disabledText.shown) end
+    if frame.groupKey and frame.groupKey ~= "shadowform" then assert(frame:IsVisible() and frame.disabledText.shown) end
 end
 ClickGroup("shield"); assert(not PriestShieldTrackerEditSettings.controls.enabled:GetChecked())
 Command("settings")
@@ -1416,13 +1429,13 @@ local shield = Find("AuraContainer").slots.shield.button
 local oldTimerRed = shield.durationBar.barColor[1]
 auraRestricted = true; combat = false; Fire("PLAYER_REGEN_ENABLED"); Tick(1)
 assert(appearance.activePreset ~= first and BlockedWrites() == 0)
-assert(bar.liquid.rows[1].body.vertexColor[1] == appearance.colors.absorb[1])
+assert(bar.liquid.body.vertexColor[1] == appearance.colors.absorb[1])
 assert(sample.ws.textColor[2] == appearance.colors.ready[2])
 assert(shield.durationBar.barColor[1] == oldTimerRed)
 local current = appearance.activePreset
 clock = clock + 899; Tick(1)
 assert(appearance.activePreset ~= current and BlockedWrites() == 0)
-assert(bar.liquid.rows[1].body.vertexColor[1] == appearance.colors.absorb[1])
+assert(bar.liquid.body.vertexColor[1] == appearance.colors.absorb[1])
 current = appearance.activePreset
 auraRestricted = false; Tick(1)
 assert(appearance.activePreset == current and BlockedWrites() == 0)
@@ -1501,15 +1514,15 @@ for _ in range(6):
     reload_client.execute(r'''
 local appearance = PriestShieldTrackerDB.appearance
 for i = 1, 3 do
-    assert(bar.liquid.rows[1].body.vertexColor[i] == appearance.colors.absorb[i])
-    assert(sample.absorb.liquid.rows[1].body.vertexColor[i] == appearance.colors.absorb[i])
+    assert(bar.liquid.body.vertexColor[i] == appearance.colors.absorb[i])
+    assert(sample.absorb.liquid.body.vertexColor[i] == appearance.colors.absorb[i])
     assert(sample.ws.textColor[i] == appearance.colors.ready[i])
     assert(Find("AuraContainer").slots.shield.button.durationBar.barColor[i] == appearance.colors.duration[i])
 end
 Command("settings"); assert(PriestShieldTrackerOptions.palette.choices[7].selected())
 local beforeTimer = appearance.activePreset
 Tick(900); assert(appearance.activePreset ~= beforeTimer)
-assert(bar.liquid.rows[1].body.vertexColor[1] == appearance.colors.absorb[1])
+assert(bar.liquid.body.vertexColor[1] == appearance.colors.absorb[1])
 ''')
 cases_run += 1
 print("PASS Random reloads restore saved settings and change actual live preview and timer colors")
@@ -1572,7 +1585,7 @@ for locale, dictionary in pairs(localization.dictionaries) do
         assert(Tokens(key) == Tokens(value), locale .. ": " .. key)
         if value:find("??", 1, true) then error("Possible text encoding damage in translation: " .. locale .. ": " .. key) end
     end
-    assert(keys == 122)
+    assert(keys == 155)
 end
 assert(count == 9)
 assert(localization.dictionaries.zhCN["Save"] ~= "Save")
@@ -2206,4 +2219,884 @@ Fire("UNIT_SPELLCAST_SUCCEEDED", "player", secret, secret)
 assert(action:IsRendered() and icon:IsRendered() and BlockedWrites() == 0)
 ''')
 
+SHADOW_SETUP = r'''
+formLearned, formActive, playerDead = true, false, false
+units = { target = { level = 40, fighting = true } }
+-- Forever does not need a stance-bar entry for a selected Shadowform talent.
+function GetNumShapeshiftForms() error("Shadowform must not depend on the stance bar") end
+function GetShapeshiftFormInfo() error("Shadowform must not inspect stance buttons") end
+function GetNumTalentTabs() return 1 end
+function GetNumTalents() return 1 end
+function GetTalentInfo() return "Shadowform", 123, 7, 2, formLearned and 1 or 0, 1 end
+Enum.SpellBookSpellBank = {Player = 0}
+C_SpellBook = {
+    IsSpellKnown = function(id) return formLearned and id == 15473 end,
+    GetNumSpellBookSkillLines = function() return 1 end,
+    GetSpellBookSkillLineInfo = function() return {itemIndexOffset=0,numSpellBookItems=1} end,
+    GetSpellBookItemInfo = function() return {name="Shadowform",spellID=15473,isOffSpec=false} end,
+}
+C_Spell = { GetSpellInfo = function(id) if id == 15473 then return {name="Shadowform"} end end }
+C_UnitAuras = { GetPlayerAuraBySpellID = function(id)
+    assert(id == 15473)
+    if issecretvalue(formActive) then return formActive end
+    if formActive then return {spellId=secret,duration=secret} end
+end }
+function UnitExists(unit) return units[unit] ~= nil end
+function UnitCanAttack(_, unit) return units[unit] ~= nil and not units[unit].friendly end
+function UnitIsPlayer(unit) return units[unit] ~= nil and units[unit].player == true end
+function UnitPlayerControlled(unit) return units[unit] ~= nil and units[unit].pet == true end
+function UnitIsDeadOrGhost(unit) return unit == "player" and playerDead or (units[unit] ~= nil and units[unit].dead == true) end
+function UnitAffectingCombat(unit)
+    if unit == "player" then return combat end
+    return units[unit] ~= nil and units[unit].fighting == true
+end
+function UnitLevel(unit) return units[unit].level end
+function GetCreatureDifficultyColor(level)
+    assert(not issecretvalue(level))
+    if level < 30 then return { r = 0.5, g = 0.5, b = 0.5 } end
+    if level < 38 then return { r = 0.25, g = 0.75, b = 0.25 } end
+    return { r = 1, g = 0.82, b = 0 }
+end
+'''
+
+case("Shadowform reminder begins on green or harder combat and clears immediately on form or combat exit", SHADOW_SETUP, r'''
+local alert = PriestShieldTrackerShadowformReminder
+assert(not alert:IsShown() and alert.mouse == false)
+for _, level in ipairs({30, 37, 40, 44, -1}) do
+    units.target.level = level; combat = true; Fire("PLAYER_REGEN_DISABLED")
+    assert(alert:IsShown())
+    formActive = true; Fire("UPDATE_SHAPESHIFT_FORM"); assert(not alert:IsShown())
+    formActive = false; Fire("UNIT_AURA", "player"); assert(alert:IsShown())
+    combat = false; Fire("PLAYER_REGEN_ENABLED"); assert(not alert:IsShown())
+end
+assert(BlockedWrites() == 0)
+''')
+
+case("Shadowform ignores gray mobs players pets dead friendly and idle targets", SHADOW_SETUP, r'''
+local alert = PriestShieldTrackerShadowformReminder
+for _, target in ipairs({{level=29,fighting=true}, {level=40,fighting=true,player=true},
+    {level=40,fighting=true,pet=true}, {level=40,fighting=true,dead=true},
+    {level=40,fighting=true,friendly=true}, {level=40,fighting=false}, {level=0,fighting=true}}) do
+    units.target = target; combat = true; Fire("PLAYER_REGEN_DISABLED"); Tick(0.2)
+    assert(not alert:IsShown())
+    combat = false; Fire("PLAYER_REGEN_ENABLED")
+end
+formLearned = false; units.target = {level=40,fighting=true}
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(not alert:IsShown())
+formLearned = true; formActive = true; Fire("UPDATE_SHAPESHIFT_FORMS"); assert(not alert:IsShown())
+''')
+
+case("Shadowform stays steady through target loss and finds delayed or untargeted opponents", SHADOW_SETUP, r'''
+local alert = PriestShieldTrackerShadowformReminder
+units.target.fighting = false; combat = true; Fire("PLAYER_REGEN_DISABLED")
+assert(not alert:IsShown())
+units.target.fighting = true; Tick(0.2); assert(alert:IsShown())
+units.target = nil; Fire("PLAYER_TARGET_CHANGED"); Tick(0.2); assert(alert:IsShown())
+combat = false; Fire("PLAYER_REGEN_ENABLED"); assert(not alert:IsShown())
+units.nameplate1 = {level=40,fighting=true}; Fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+Fire("NAME_PLATE_UNIT_REMOVED", "nameplate1"); units.nameplate1 = nil; assert(alert:IsShown())
+playerDead = true; Fire("PLAYER_DEAD"); assert(not alert:IsShown())
+''')
+
+
+case("Shadowform manual preview and enabled preference remain independent of shield bars", SHADOW_SETUP, r'''
+local alert = PriestShieldTrackerShadowformReminder
+local before = bar.value
+shadowformModule.Test(); assert(alert:IsShown())
+Tick(5.1); assert(not alert:IsShown() and bar.value == before)
+Command("edit"); ClickGroup("shadowform")
+local check = PriestShieldTrackerEditSettings.controls.enabled
+check:SetChecked(false); check.scripts.OnClick(check)
+assert(not alert:IsShown() and not PriestShieldTrackerDB.groupOptions.shadowform.enabled)
+Command("lock"); shadowformModule.Test(); assert(not alert:IsShown())
+''')
+
+case("Shadowform respects a saved disable and guards protected data", SHADOW_SETUP + r'''
+PriestShieldTrackerDB = {shadowformEnabled = false}
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+assert(PriestShieldTrackerDB.groupOptions.shadowform.enabled == false)
+PriestShieldTrackerDB.groupOptions.shadowform.enabled = true
+units.target.level = secret; combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(not alert:IsShown())
+units.target.level = 40; formActive = secret; Fire("UPDATE_SHAPESHIFT_FORM"); assert(not alert:IsShown())
+formActive = false; Fire("UPDATE_SHAPESHIFT_FORM"); assert(alert:IsShown())
+assert(BlockedWrites() == 0)
+''')
+
+case("Shadowform reminder never initializes for another class", SHADOW_SETUP + 'class = "MAGE"', r'''
+assert(PriestShieldTrackerShadowformReminder == nil)
+''')
+
+SHADOW_NATIVE_SETUP = SHADOW_SETUP + r'''
+local legacyColor = GetCreatureDifficultyColor
+GetCreatureDifficultyColor = nil
+C_PlayerInfo = { GetContentDifficultyCreatureForPlayer = function(unit)
+    if units[unit].difficulty ~= nil then return units[unit].difficulty end
+    return units[unit].level < 30 and 0 or 1
+end }
+Enum.RelativeContentDifficulty = { Trivial = 0, Easy = 1, Fair = 2, Difficult = 3, Impossible = 4 }
+function GetDifficultyColor(difficulty)
+    assert(not issecretvalue(difficulty))
+    return legacyColor(difficulty == 0 and 29 or 40)
+end
+-- The native unit difficulty path must not require readable numeric levels.
+function UnitEffectiveLevel() return secret end
+function UnitLevel() return secret end
+'''
+
+case("Shadowform supports native unit difficulty without the removed creature color helper", SHADOW_NATIVE_SETUP, r'''
+local alert = PriestShieldTrackerShadowformReminder
+for difficulty = 0, 4 do
+    units.target.difficulty = difficulty
+    combat = true; Fire("PLAYER_REGEN_DISABLED")
+    assert(alert:IsShown() == (difficulty > 0))
+    formActive = true; Fire("UPDATE_SHAPESHIFT_FORM"); assert(not alert:IsShown())
+    formActive = false; Fire("UPDATE_SHAPESHIFT_FORM")
+    assert(alert:IsShown() == (difficulty > 0))
+    combat = false; Fire("PLAYER_REGEN_ENABLED"); assert(not alert:IsShown())
+end
+''')
+
+case("Shadowform native difficulty color fallback rejects gray and protected classifications", SHADOW_NATIVE_SETUP + r'''
+Enum.RelativeContentDifficulty = nil
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+units.target.difficulty = secret; combat = true; Fire("PLAYER_REGEN_DISABLED")
+assert(not alert:IsShown())
+units.target.difficulty = 0; Tick(0.2); assert(not alert:IsShown())
+units.target.difficulty = 1; Tick(0.2); assert(alert:IsShown())
+combat = false; Fire("PLAYER_REGEN_ENABLED")
+GetDifficultyColor = function() return {r=secret,g=secret,b=secret} end
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(not alert:IsShown())
+assert(BlockedWrites() == 0)
+''')
+
+case("Shadowform accepts non-secret nil negative flags without trusting protected flags", SHADOW_NATIVE_SETUP + r'''
+formActive = nil
+function UnitIsPlayer() return nil end
+function UnitPlayerControlled() return nil end
+function UnitIsDeadOrGhost() return nil end
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+formActive = true; Fire("UPDATE_SHAPESHIFT_FORM"); assert(not alert:IsShown())
+formActive = secret; Fire("UPDATE_SHAPESHIFT_FORM"); assert(not alert:IsShown())
+combat = false; Fire("PLAYER_REGEN_ENABLED")
+formActive = nil; function UnitIsPlayer() return secret end
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(not alert:IsShown())
+''')
+
+case("Shadowform diagnostics work during combat and explain missing APIs without inspecting secrets", SHADOW_NATIVE_SETUP, r'''
+units.target.difficulty = secret; combat = true; Fire("PLAYER_REGEN_DISABLED")
+Command("shadowstatus")
+assert(messages[#messages]:find("difficulty is unavailable or protected",1,true))
+assert(messages[#messages]:find("API=native unit difficulty",1,true))
+C_PlayerInfo = nil; Tick(0.2); Command("shadowstatus")
+assert(messages[#messages]:find("no supported difficulty API",1,true))
+assert(messages[#messages]:find("API=unavailable",1,true))
+''')
+
+case("Shadowform selected talent triggers without any stance API and disappears when its buff is gained", SHADOW_NATIVE_SETUP + r'''
+GetNumShapeshiftForms = nil; GetShapeshiftFormInfo = nil
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+Command("shadowstatus"); assert(messages[#messages]:find("learned=true (talent rank)",1,true))
+formActive = true; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+formActive = false; Fire("UNIT_AURA", "player"); assert(alert:IsShown())
+combat = false; Fire("PLAYER_REGEN_ENABLED"); assert(not alert:IsShown())
+''')
+
+case("Shadowform rank zero overrides a stale known spell and learning updates the reminder", SHADOW_NATIVE_SETUP + r'''
+formLearned = false
+C_SpellBook.IsSpellKnown = function() return true end
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(not alert:IsShown())
+formLearned = true; Fire("LEARNED_SPELL_IN_SKILL_LINE"); assert(alert:IsShown())
+formLearned = false; Fire("SPELLS_CHANGED"); assert(not alert:IsShown())
+''')
+
+case("Shadowform talent spell resolves a custom Forever ID and reads only the existence of its player buff", SHADOW_NATIVE_SETUP + r'''
+GetNumShapeshiftForms = nil; GetShapeshiftFormInfo = nil
+C_SpellBook.IsSpellKnown = function(id) return id == 77777 end
+C_SpellBook.GetSpellBookItemInfo = function() return {name="Shadowform",spellID=77777,isOffSpec=false} end
+C_UnitAuras.GetPlayerAuraBySpellID = function(id)
+    assert(id == 77777, "Must query the learned Forever ID")
+    if formActive then return setmetatable({}, {__index=function() error("Must not inspect aura fields") end}) end
+end
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+formActive = true; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+formActive = false; Fire("UNIT_AURA", "player"); assert(alert:IsShown())
+''')
+
+case("Shadowform player buff lookup uses the localized talent name with the native unit-first API", SHADOW_NATIVE_SETUP + r'''
+C_Spell.GetSpellInfo = function() return {name="Schattengestalt"} end
+GetTalentInfo = function() return "Schattengestalt",123,7,2,1,1 end
+C_SpellBook.GetSpellBookItemInfo = function() return {name="Schattengestalt",spellID=77777,isOffSpec=false} end
+C_SpellBook.IsSpellKnown = function(id) return id == 77777 end
+C_UnitAuras.GetAuraDataBySpellName = function(unit, name, filter)
+    assert(unit == "player" and name == "Schattengestalt" and filter == "HELPFUL")
+    if formActive then return {spellId=secret} end
+end
+C_UnitAuras.GetPlayerAuraBySpellID = function() return nil end
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+formActive = true; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+''')
+
+case("Shadowform learned spell works when the client lacks talent APIs and protected buff data stays hidden", SHADOW_NATIVE_SETUP + r'''
+GetNumTalentTabs = nil; GetNumTalents = nil; GetTalentInfo = nil
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+Command("shadowstatus"); assert(messages[#messages]:find("learned=true (spellbook)",1,true))
+formActive = secret; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+Command("shadowstatus"); assert(messages[#messages]:find("active=unknown",1,true))
+formActive = false; Fire("UNIT_AURA", "player"); assert(alert:IsShown())
+C_UnitAuras = nil; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+''')
+
+case("Shadowform native active state clears the popup even when every buff lookup returns nil", SHADOW_NATIVE_SETUP + r'''
+GetNumShapeshiftForms = nil; GetShapeshiftFormInfo = nil
+nativeForm = nil
+function GetShapeshiftFormID() return nativeForm end
+C_UnitAuras.GetAuraDataBySpellName = function() return nil end
+C_UnitAuras.GetPlayerAuraBySpellID = function() return nil end
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+nativeForm = 28; Fire("UPDATE_SHAPESHIFT_FORM"); assert(not alert:IsShown())
+Command("shadowstatus"); assert(messages[#messages]:find("active=true (native form)",1,true))
+assert(messages[#messages]:find("nativeForm=28",1,true))
+for i=1,20 do Tick(0.2); assert(not alert:IsShown()) end
+nativeForm = nil; Fire("UPDATE_SHAPESHIFT_FORM"); assert(alert:IsShown())
+combat = false; Fire("PLAYER_REGEN_ENABLED"); assert(not alert:IsShown())
+''')
+
+case("Shadowform name misses cannot override a positive learned-ID buff lookup", SHADOW_NATIVE_SETUP + r'''
+C_UnitAuras.GetAuraDataBySpellName = function() return nil end
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+formActive = true; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+Command("shadowstatus"); assert(messages[#messages]:find("active=true (player buff ID)",1,true))
+formActive = false; Fire("UNIT_AURA", "player"); assert(alert:IsShown())
+''')
+
+case("Shadowform unit buff ID can resolve an active buff missed by other lookups", SHADOW_NATIVE_SETUP + r'''
+C_UnitAuras.GetAuraDataBySpellName = function() return nil end
+C_UnitAuras.GetPlayerAuraBySpellID = function() return nil end
+C_UnitAuras.GetUnitAuraBySpellID = function(unit, id)
+    assert(unit == "player" and id == 15473)
+    if formActive then return {spellId=secret} end
+end
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+formActive = true; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+Command("shadowstatus"); assert(messages[#messages]:find("active=true (unit buff ID)",1,true))
+''')
+
+case("Shadowform protected native form IDs are never compared or printed", SHADOW_NATIVE_SETUP + r'''
+function GetShapeshiftFormID() return secret end
+''', r'''
+local alert = PriestShieldTrackerShadowformReminder
+combat = true; Fire("PLAYER_REGEN_DISABLED"); assert(alert:IsShown())
+formActive = true; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+Command("shadowstatus"); assert(messages[#messages]:find("nativeForm=protected",1,true))
+formActive = secret; Fire("UNIT_AURA", "player"); assert(not alert:IsShown())
+assert(BlockedWrites() == 0)
+''')
+
+
+
+case("Shadowform controls live in Edit Mode and preserve independent size and position", SHADOW_NATIVE_SETUP + r'''
+EnableNativeEditMode()
+''', r'''
+Command("settings"); local options = PriestShieldTrackerOptions
+assert(options.shadowformEnabled == nil and options.shadowformControls == nil and options.shadowformPreview == nil)
+Command("edit"); ClickGroup("shadowform")
+local panel, alert = PriestShieldTrackerEditSettings, PriestShieldTrackerShadowformReminder
+assert(panel.subtitle.text == "Shadowform reminder" and alert:IsShown())
+assert(panel.controls.iconSize:IsVisible() and not panel.controls.width:IsVisible())
+panel.controls.groupScale:SetValue(150); panel.controls.fontSize:SetValue(20); panel.controls.iconSize:SetValue(32)
+assert(alert.label.fontSize == 30 and alert.icon.width == 48)
+local handle
+for _, frame in ipairs(frames) do if frame.groupKey == "shadowform" then handle=frame end end
+cursorX,cursorY=100,100; handle.scripts.OnDragStart(handle)
+cursorX,cursorY=145,70; handle.scripts.OnUpdate(); handle.scripts.OnDragStop(handle)
+assert(PriestShieldTrackerDB.groups.shadowform.x == 45 and PriestShieldTrackerDB.groups.shadowform.y == -30)
+assert(PriestShieldTrackerDB.groups.shield.x == 0 and PriestShieldTrackerDB.groupOptions.weakenedSoul.iconSize == 20)
+panel.saveButton.scripts.OnClick(); assert(not alert:IsShown() and PriestShieldTrackerDB.locked)
+''')
+
+case("Shadowform group stays hidden without the talent and follows talent changes during editing", SHADOW_NATIVE_SETUP + r'''
+formLearned=false
+EnableNativeEditMode()
+''', r'''
+Command("edit")
+local alert=PriestShieldTrackerShadowformReminder
+assert(not alert:IsShown())
+for _, frame in ipairs(frames) do assert(frame.groupKey ~= "shadowform") end
+formLearned=true; Fire("SPELLS_CHANGED")
+ClickGroup("shadowform"); assert(alert:IsShown())
+PriestShieldTrackerEditSettings.controls.fontSize:SetValue(23)
+local handle
+for _, frame in ipairs(frames) do if frame.groupKey == "shadowform" then handle=frame end end
+assert(handle:IsShown())
+formLearned=false; Fire("SPELLS_CHANGED")
+assert(not handle:IsShown() and not alert:IsShown() and not PriestShieldTrackerEditSettings:IsShown())
+assert(PriestShieldTrackerDB.groupOptions.shadowform.enabled and PriestShieldTrackerDB.groupOptions.shadowform.fontSize == 23)
+formLearned=true; Fire("LEARNED_SPELL_IN_SKILL_LINE")
+assert(handle:IsShown() and alert:IsShown() and alert.label.fontSize == 23)
+''')
+
+case("Shadowform saved layout and manual disable survive automatic talent hiding", SHADOW_NATIVE_SETUP + r'''
+PriestShieldTrackerDB={groups={shadowform={x=73,y=-51}},groupOptions={shadowform={enabled=false,scale=1.5,fontSize=18,iconSize=28}}}
+''', r'''
+Command("edit"); ClickGroup("shadowform")
+local alert=PriestShieldTrackerShadowformReminder
+local check=PriestShieldTrackerEditSettings.controls.enabled
+assert(not check:GetChecked() and not alert:IsShown())
+assert(alert.points[1][4] == 73 and alert.points[1][5] == 84 and alert.label.fontSize == 27)
+formLearned=false; Fire("SPELLS_CHANGED")
+formLearned=true; Fire("SPELLS_CHANGED")
+ClickGroup("shadowform"); assert(not check:GetChecked() and not alert:IsShown())
+check:SetChecked(true); check.scripts.OnClick(check); assert(alert:IsShown())
+assert(PriestShieldTrackerDB.groups.shadowform.x == 73 and PriestShieldTrackerDB.groups.shadowform.y == -51)
+''')
+
+case("Shadowform editor closes safely for combat and reminder still follows the real form", SHADOW_NATIVE_SETUP + r'''
+EnableNativeEditMode()
+''', r'''
+Command("edit"); ClickGroup("shadowform")
+local panel,alert=PriestShieldTrackerEditSettings,PriestShieldTrackerShadowformReminder
+panel.controls.fontSize:SetValue(22)
+units.target.level=29; combat=true; Fire("PLAYER_REGEN_DISABLED")
+assert(not alert:IsShown() and not panel:IsShown())
+panel.controls.fontSize:SetValue(28); assert(PriestShieldTrackerDB.groupOptions.shadowform.fontSize == 22)
+units.target.level=40; Tick(.2); assert(alert:IsShown())
+formActive=true; Fire("UNIT_AURA","player"); assert(not alert:IsShown())
+combat=false; Fire("PLAYER_REGEN_ENABLED"); assert(not alert:IsShown() and BlockedWrites() == 0)
+''')
+
+case("Shadowform talent learned in combat defers editor creation until combat ends", SHADOW_NATIVE_SETUP + r'''
+formLearned=false
+''', r'''
+combat=true; Fire("PLAYER_REGEN_DISABLED")
+formLearned=true; Fire("SPELLS_CHANGED")
+for _,frame in ipairs(frames) do assert(frame.groupKey ~= "shadowform") end
+combat=false; Fire("PLAYER_REGEN_ENABLED")
+Command("edit"); ClickGroup("shadowform")
+assert(PriestShieldTrackerEditSettings:IsShown() and PriestShieldTrackerShadowformReminder:IsShown())
+assert(BlockedWrites() == 0)
+''')
+
+case("Potion uses animated native-fill-anchored surfaces and restores all flat styles cleanly", "", r'''
+Command("settings"); local panel = PriestShieldTrackerOptions
+local fx = bar.liquid
+panel.style:Choose("Potion (Simple)")
+assert(PriestShieldTrackerDB.appearance.style == "potion" and fx.mode == "potion")
+assert(fx.clip.shown and fx.glass.shown and not fx.current.shown and bar.barColor[4] == 0)
+assert(fx.body.asset:find("PotionMotion",1,true) and not fx.surface.shown)
+local before = fx.body.texCoord[1]
+Tick(0.1); assert(fx.body.texCoord[1] ~= before)
+assert(fx.body.allPoints == bar.texture and not fx.surface.shown)
+panel.style:Choose("Liquid")
+assert(not fx.glass.shown and fx.current.shown and fx.body.asset:find("FluidFill",1,true))
+assert(fx.rows == nil and fx.surface.width == fx.capWidth)
+for _, name in ipairs({"Classic","Smooth"}) do
+    panel.style:Choose(name)
+    assert(not fx.clip.shown and bar.edge.shown and bar.barColor[4] == 1)
+end
+''')
+
+case("Potion restores on reload and animates opaque combat values without reading fill geometry", r'''
+PriestShieldTrackerDB = {appearance={style="potion",preset="Holy"}}
+''', r'''
+local fx = bar.liquid
+assert(PriestShieldTrackerDB.appearance.style == "potion" and fx.glass.shown)
+bar.texture.GetWidth = function() error("Cannot measure native fill width") end
+bar.texture.GetHeight = function() error("Cannot measure native fill height") end
+bar.texture.GetPoint = function() error("Cannot read native fill anchors") end
+combat = true; absorb = secret; Fire("PLAYER_REGEN_DISABLED")
+local count, clockBefore = #frames, fx.clock
+for i=1,100 do Tick(0.02) end
+assert(fx.clock > clockBefore and #frames == count and rawequal(bar.value,secret))
+assert(fx.mover.points[1][2] == bar.texture and fx.surface.points[1][2] == fx.mover)
+absorb = secretZero; Fire("UNIT_ABSORB_AMOUNT_CHANGED"); Tick(0.02)
+assert(not fx.clip:IsRendered() and BlockedWrites() == 0)
+''')
+
+case("Potion palettes preserve independent readable text above the fluid artwork", "", r'''
+Command("settings"); local panel = PriestShieldTrackerOptions
+panel.style:Choose("Potion (Simple)")
+for _, name in ipairs({"Soul","Holy","Frost","Emerald","Ember","Void"}) do
+    panel.palette:Choose(name)
+    local color = PriestShieldTrackerDB.appearance.colors.absorb
+    for i=1,3 do assert(bar.liquid.body.vertexColor[i] == color[i] and bar.liquid.surface.vertexColor[i] == color[i]) end
+    local labels = PriestShieldTrackerDB.appearance.colors.labels
+    for i=1,3 do assert(bar.absorbLabel.textColor[i] == labels[i]) end
+end
+local label
+for _, frame in ipairs(frames) do
+    if frame.parent and frame.parent.parent == panel.previewAbsorb and frame.text == "Absorb" then label=frame end
+end
+assert(label and label.parent:GetFrameLevel() > panel.previewAbsorb.liquid.clip:GetFrameLevel())
+assert(label.textColor[1] == bar.absorbLabel.textColor[1] and label.fontFlags == "OUTLINE")
+''')
+
+case("Potion casing keeps liquid inside the glass and removes its masks when switching styles", "", r'''
+Command("settings"); local panel, fx = PriestShieldTrackerOptions, bar.liquid
+panel.style:Choose("Potion (Simple)")
+assert(#fx.masks == 2 and fx.masksActive and fx.shellLeft.shown and fx.shellRight.shown)
+for _, mask in ipairs(fx.masks) do assert(bar.background.masks[mask]) end
+assert(fx.shellLeft.width == 19*.65 and fx.shellRight.width == 19*.65)
+for _, texture in ipairs(fx.maskTargets) do
+    for _, mask in ipairs(fx.masks) do assert(texture.masks[mask]) end
+end
+assert(bar.absorbLabel.points[1][4] == 19*.55+6)
+panel.style:Choose("Liquid")
+assert(not fx.masksActive and not fx.shellLeft.shown and not fx.shellRight.shown)
+for _, mask in ipairs(fx.masks) do assert(not bar.background.masks[mask]) end
+for _, texture in ipairs(fx.maskTargets) do
+    for _, mask in ipairs(fx.masks) do assert(not texture.masks[mask]) end
+end
+assert(fx.cloud.masks[fx.flowMask] and bar.absorbLabel.points[1][4] == 6)
+''')
+
+case("Liquid restores animated swirls and sparkles without rebuilding the texture pool", "", r'''
+local fx = bar.liquid
+assert(fx.cloud.shown and fx.swirl.shown and #fx.sparks == 6 and fx.sparks[1].shown)
+assert(#fx.tipSparks == 10)
+Tick(.1)
+local alpha, x = fx.sparks[1].alpha, fx.sparks[1].points[1][4]
+local tipAlpha, tipX = fx.tipSparks[1].alpha, fx.tipSparks[1].points[1][4]
+for _, spark in ipairs(fx.tipSparks) do
+    local point = spark.points[1]
+    assert(spark.shown and point[2] == fx.mover and point[3] == "BOTTOMRIGHT")
+    assert(point[4] <= -fx.height*.4 and point[4] >= -fx.height*2.2)
+    assert(spark.vertexColor[1] == 1 and spark.vertexColor[2] == 1 and spark.vertexColor[3] == 1)
+end
+local before = #frames
+for i=1,120 do Tick(.02) end
+assert(#frames == before and fx.sparks[1].alpha ~= alpha and fx.sparks[1].points[1][4] ~= x)
+assert(fx.tipSparks[1].alpha ~= tipAlpha and fx.tipSparks[1].points[1][4] ~= tipX)
+Command("settings"); PriestShieldTrackerOptions.style:Choose("Potion (Simple)")
+assert(not fx.cloud.shown and not fx.swirl.shown and not fx.sparks[1].shown)
+for _, spark in ipairs(fx.tipSparks) do assert(not spark.shown) end
+PriestShieldTrackerOptions.style:Choose("Smooth")
+local clock = fx.clock; Tick(1); assert(fx.clock == clock)
+''')
+
+case("Earlier Vial selections migrate to Potion without changing palette or bar layout", r'''
+PriestShieldTrackerDB = {width=320,appearance={style="vial",preset="Holy"}}
+''', r'''
+assert(PriestShieldTrackerDB.appearance.style == "potion" and bar.liquid.masksActive)
+assert(PriestShieldTrackerDB.appearance.preset == "Holy" and bar.width == 320)
+Command("settings")
+for _, choice in ipairs(PriestShieldTrackerOptions.style.choices) do assert(choice.text ~= "Vial") end
+assert(PriestShieldTrackerOptions.style.choices[4].text == "Potion (Simple)")
+''')
+
+case("Potion shell proportions and masks resize independently of secret fill geometry", "", r'''
+Command("settings"); PriestShieldTrackerOptions.style:Choose("Potion (Simple)")
+Command("edit"); ClickGroup("shield")
+local controls = PriestShieldTrackerEditSettings.controls
+controls.barHeight:SetValue(40); controls.groupScale:SetValue(150)
+local fx = bar.liquid
+assert(fx.height == 60 and fx.shellLeft.width == 39 and fx.shellRight.width == 39)
+assert(fx.masks[1].texCoord[2] == fx.width/(8*fx.height))
+assert(fx.masks[2].texCoord[1] == 1-fx.width/(8*fx.height))
+assert(bar.absorbLabel.points[1][4] == 42)
+combat = true; absorb = secret; Fire("PLAYER_REGEN_DISABLED")
+for i=1,40 do Tick(.02) end
+assert(rawequal(bar.value,secret) and BlockedWrites() == 0)
+''')
+
+case("Potion slosh reacts to movement and shield changes and damps when idle", r'''
+moving=false
+function IsPlayerMoving() return moving end
+''', r'''
+Command("settings"); PriestShieldTrackerOptions.style:Choose("Potion (Simple)"); Command("lock")
+local fx=bar.liquid
+for i=1,250 do Tick(.02) end
+assert(fx.slosh < .05)
+moving=true; Tick(.02); assert(fx.slosh > .9)
+for i=1,150 do Tick(.02) end
+assert(fx.slosh > .6)
+moving=false; Tick(.02)
+for i=1,250 do Tick(.02) end
+assert(fx.slosh < .05)
+absorb=1200; Fire("UNIT_ABSORB_AMOUNT_CHANGED"); assert(fx.slosh == 1)
+assert(fx.body.allPoints == bar.texture and fx.waterMask.allPoints == bar.texture)
+assert(fx.bubbles[1].masks[fx.waterMask])
+local count=#frames
+function IsPlayerMoving() return secret end
+combat=true; absorb=secret; Fire("PLAYER_REGEN_DISABLED")
+for i=1,30 do Tick(.02) end
+assert(#frames == count and rawequal(bar.value,secret) and BlockedWrites() == 0)
+''')
+
+case("text and numbers are independent Edit Mode controls for every style and preview", "", r'''
+Command("settings"); local panel = PriestShieldTrackerOptions
+assert(panel.hideText == nil and panel.keepNumbers == nil and panel.healthScale == nil)
+local function SetGroupFlag(group,key,value)
+    Command("edit"); ClickGroup(group)
+    local check=PriestShieldTrackerEditSettings.controls[key]
+    check:SetChecked(value); check.scripts.OnClick(check)
+end
+for _, group in ipairs({"shield","weakenedSoul"}) do SetGroupFlag(group,"hideText",true) end
+Command("settings")
+for _, name in ipairs({"Classic", "Smooth", "Liquid", "Potion (Simple)", "Potion (Ornate)"}) do
+    panel.style:Choose(name)
+    for _, entry in ipairs(appearanceModule.displayTexts) do
+        assert(entry.region.alpha == (entry.role == "number" and 1 or 0))
+    end
+    assert(panel.sampleReadyLabel.alpha == 0 and panel.sampleReadyNumber.alpha == 1)
+end
+for _, group in ipairs({"shield","weakenedSoul"}) do SetGroupFlag(group,"keepNumbers",false) end
+for _, entry in ipairs(appearanceModule.displayTexts) do assert(entry.region.alpha == 0) end
+local ws = Find("AuraContainer").slots.weakenedSoul.button
+assert(ws.durationText and ws.durationOptions and ws.durationText.alpha == 0)
+for _, group in ipairs({"shield","weakenedSoul"}) do SetGroupFlag(group,"hideText",false) end
+for _, entry in ipairs(appearanceModule.displayTexts) do assert(entry.region.alpha == 1) end
+assert(not PriestShieldTrackerEditSettings.controls.keepNumbers.enabled)
+''')
+
+case("hiding Shield Ready wording packs the number beside the icon and restores its spacing", r'''
+PriestShieldTrackerDB={appearance={hideText=true},groupOptions={weakenedSoul={scale=1.5,fontSize=20,iconSize=28}}}
+''', r'''
+Command("edit"); ClickGroup("weakenedSoul")
+local ws = Find("AuraContainer").slots.weakenedSoul.button
+local point = ws.durationText.points[1]
+assert(point[1] == "RIGHT" and point[3] == "TOPRIGHT" and point[4] == -51)
+assert(ws.durationText.justifyH == "RIGHT" and sample.wsTime.points[1][4] == -51)
+local handle
+for _, frame in ipairs(frames) do if frame.groupKey == "weakenedSoul" then handle=frame end end
+local compactWidth=handle.width
+local check=PriestShieldTrackerEditSettings.controls.showIcon
+check:SetChecked(false); check.scripts.OnClick(check)
+assert(ws.durationText.points[1][4] == 0 and handle.width < compactWidth)
+local options=PriestShieldTrackerEditSettings.controls
+options.hideText:SetChecked(false); options.hideText.scripts.OnClick(options.hideText)
+assert(ws.durationText.points[1][1] == "RIGHT" and ws.durationText.justifyH == "RIGHT")
+''')
+
+case("hidden text changes wait for restricted native regions and survive native visibility", "", r'''
+local ct = Find("AuraContainer")
+local shieldLabel=FindText(ct.slots.shield.button,"Shield expires in")
+auraRestricted=true
+Command("edit"); ClickGroup("shield"); local panel=PriestShieldTrackerEditSettings.controls
+panel.hideText:SetChecked(true); panel.hideText.scripts.OnClick(panel.hideText)
+assert(bar.absorbLabel.alpha == 0 and BlockedWrites() == 0)
+assert(shieldLabel.alpha == 1)
+assert(ct.slots.shield.button.durationText.alpha == 1)
+auraRestricted=false; Tick(1)
+assert(shieldLabel.alpha == 0)
+assert(ct.slots.shield.button.durationText.alpha == 1)
+panel.keepNumbers:SetChecked(false); panel.keepNumbers.scripts.OnClick(panel.keepNumbers)
+assert(ct.slots.shield.button.durationText.alpha == 0)
+NativeShown(ct.slots.shield.button,true)
+assert(ct.slots.shield.button.durationText.alpha == 0 and BlockedWrites() == 0)
+''')
+
+case("full shield scale ignores health and the health option updates immediately", "", r'''
+absorb=1100; Fire("UNIT_ABSORB_AMOUNT_CHANGED")
+assert(bar.maximum == 1100 and not PriestShieldTrackerDB.groupOptions.shield.healthScale)
+healthMaximum=5000; Fire("UNIT_MAXHEALTH"); assert(bar.maximum == 1100)
+absorb=550; Fire("UNIT_ABSORB_AMOUNT_CHANGED"); assert(bar.maximum == 1100)
+Command("edit"); ClickGroup("shield"); local panel=PriestShieldTrackerEditSettings.controls
+panel.healthScale:SetChecked(true); panel.healthScale.scripts.OnClick(panel.healthScale)
+assert(bar.maximum == 5000 and bar.value == 550)
+healthMaximum=6000; Fire("UNIT_MAXHEALTH"); assert(bar.maximum == 6000)
+panel.healthScale:SetChecked(false); panel.healthScale.scripts.OnClick(panel.healthScale)
+assert(bar.maximum == 1100 and bar.value == 550 and PriestShieldTrackerDB.reference == 1100)
+Command("edit"); assert(sample.absorb.maximum == 1100)
+''')
+
+case("a new protected self shield starts full and holds its snapshot through damage", r'''
+function UnitName() return "Priest", "Realm" end
+PriestShieldTrackerDB={reference=1100}
+''', r'''
+combat=true; Fire("PLAYER_REGEN_DISABLED")
+Fire("UNIT_SPELLCAST_SENT", "player", "Priest-Realm", "cast-1", 10901)
+Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-1", 10901)
+local full=setmetatable({secret=true,nativeValue=1500},getmetatable(secret))
+absorb=full; Fire("UNIT_ABSORB_AMOUNT_CHANGED", "player")
+assert(rawequal(bar.maximum, full) and rawequal(bar.value, full))
+absorb=secret; Fire("UNIT_ABSORB_AMOUNT_CHANGED", "player")
+for i=1,10 do Tick(.1) end
+assert(rawequal(bar.maximum, full) and rawequal(bar.value, secret))
+assert(PriestShieldTrackerDB.reference == 1100 and BlockedWrites() == 0)
+combat=false; absorb=600; Fire("PLAYER_REGEN_ENABLED")
+assert(rawequal(bar.maximum,full) and bar.value == 600)
+''')
+
+case("self-shield snapshots handle reversed events and delayed absorb cache updates", r'''
+function UnitName() return "Priest" end
+''', r'''
+Fire("UNIT_SPELLCAST_SENT", "player", "Priest", "cast-1", 17)
+absorb=1100; Fire("UNIT_ABSORB_AMOUNT_CHANGED", "player")
+Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-1", 17)
+absorb=800; Fire("UNIT_ABSORB_AMOUNT_CHANGED", "player")
+assert(bar.maximum == 1100 and bar.value == 800)
+Fire("UNIT_SPELLCAST_SENT", "player", "player", "cast-2", 17)
+Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-2", 17)
+absorb=700; Tick(.11)
+assert(bar.maximum == 700 and bar.value == 700 and PriestShieldTrackerDB.reference == 700)
+''')
+
+case("casts on other players and failed or protected casts cannot reset the scale", r'''
+function UnitName() return "Priest" end
+''', r'''
+absorb=1100; Fire("UNIT_ABSORB_AMOUNT_CHANGED")
+absorb=600; Fire("UNIT_ABSORB_AMOUNT_CHANGED")
+for _, target in ipairs({"Other Priest",secret}) do
+    Fire("UNIT_SPELLCAST_SENT", "player", target, "cast-other", 17)
+    Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-other", 17)
+    Tick(.2); assert(bar.maximum == 1100)
+end
+Fire("UNIT_SPELLCAST_SENT", "player", "Priest", "cast-fail", 17)
+Fire("UNIT_SPELLCAST_FAILED", "player", "cast-fail", 17)
+Tick(.2); assert(bar.maximum == 1100)
+Fire("UNIT_SPELLCAST_SENT", "player", "Priest", "cast-secret", secret)
+Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-secret", secret)
+Tick(.2); assert(bar.maximum == 1100)
+''')
+
+case("first restricted absorb event replaces an empty reload snapshot without saving secrets", r'''
+absorb=secretZero; combat=true
+''', r'''
+assert(rawequal(bar.maximum,secretZero))
+absorb=secret; Fire("UNIT_ABSORB_AMOUNT_CHANGED", "player")
+assert(rawequal(bar.maximum,secret) and PriestShieldTrackerDB.reference == nil)
+local remaining=setmetatable({secret=true,nativeValue=1},getmetatable(secret))
+absorb=remaining; Tick(.1)
+assert(rawequal(bar.maximum,secret) and rawequal(bar.value,remaining))
+''')
+
+case("legacy text preferences migrate once into shield groups without touching Shadowform", SHADOW_NATIVE_SETUP + r'''
+PriestShieldTrackerDB={appearance={hideText=true,keepNumbers=false,healthScale=true},groupOptions={shield={hideText=false}}}
+''', r'''
+local db=PriestShieldTrackerDB
+assert(db.appearance.hideText == nil and db.appearance.keepNumbers == nil and db.appearance.healthScale == nil)
+assert(db.groupOptions.weakenedSoul.hideText and not db.groupOptions.weakenedSoul.keepNumbers)
+assert(not db.groupOptions.shield.hideText and not db.groupOptions.shield.keepNumbers and db.groupOptions.shield.healthScale)
+assert(not db.groupOptions.shadowform.hideText and db.groupOptions.shadowform.showIcon)
+Command("edit"); ClickGroup("shield")
+local controls=PriestShieldTrackerEditSettings.controls
+controls.hideText:SetChecked(true); controls.hideText.scripts.OnClick(controls.hideText)
+assert(not controls.keepNumbers:GetChecked() and controls.keepNumbers.enabled)
+ClickGroup("shadowform"); assert(not controls.keepNumbers:IsShown() and controls.showIcon:IsShown())
+controls.hideText:SetChecked(true); controls.hideText.scripts.OnClick(controls.hideText)
+assert(PriestShieldTrackerShadowformReminder.label.alpha == 0 and PriestShieldTrackerShadowformReminder.icon.shown)
+controls.showIcon:SetChecked(false); controls.showIcon.scripts.OnClick(controls.showIcon)
+assert(not PriestShieldTrackerShadowformReminder.icon.shown)
+assert(db.groupOptions.weakenedSoul.showIcon and not controls.healthScale:IsShown())
+''')
+
+case("icon radios choose crossed or plain art in every personal preview and live row", "", r'''
+Command("edit"); ClickGroup("weakenedSoul")
+local controls=PriestShieldTrackerEditSettings.controls
+assert(controls.showIcon.caption.text == "Show icon" and controls.crossOn:GetChecked() and not controls.crossOff:GetChecked())
+controls.crossOff.scripts.OnClick()
+local ws=Find("AuraContainer").slots.weakenedSoul.button
+local cross=FindText(ws,"X")
+assert(not cross.shown and sample.readyIcon.shown and not sample.readyCross.shown)
+assert(not controls.crossOn:GetChecked() and controls.crossOff:GetChecked())
+Command("settings"); local options=PriestShieldTrackerOptions
+assert(options.sampleReadyIcon.shown and not options.sampleReadyCross.shown)
+Command("edit"); ClickGroup("weakenedSoul")
+controls.showIcon:SetChecked(false); controls.showIcon.scripts.OnClick(controls.showIcon)
+assert(not controls.crossOn.enabled and not controls.crossOff.enabled)
+controls.crossOn.scripts.OnClick(); assert(not PriestShieldTrackerDB.groupOptions.weakenedSoul.crossIcon)
+ClickGroup("shield"); assert(not controls.showIcon.shown and not controls.crossOn.shown and not controls.invertCountdown.shown)
+assert(controls.hideText.scripts.OnEnter == nil and controls.healthScale.shown)
+''')
+
+case("inverting countdown order moves the text-and-icon block as one unit", "", r'''
+Command("edit"); ClickGroup("weakenedSoul")
+local c=PriestShieldTrackerEditSettings.controls
+local ws=Find("AuraContainer").slots.weakenedSoul.button
+local label=FindText(ws,"Shield Ready")
+local function Position(region) return region.points[1][4] end
+assert(Position(ws.durationText) < Position(label) and Position(label) < Position(sample.readyIcon))
+c.invertCountdown:SetChecked(true); c.invertCountdown.scripts.OnClick(c.invertCountdown)
+assert(Position(label) < Position(sample.readyIcon) and Position(sample.readyIcon) < Position(ws.durationText))
+assert(Position(ws.durationText) == 0 and Position(sample.wsTime) == 0)
+c.hideText:SetChecked(true); c.hideText.scripts.OnClick(c.hideText)
+assert(Position(sample.readyIcon) < Position(ws.durationText) and sample.ws.alpha == 0)
+Command("settings"); local p=PriestShieldTrackerOptions
+assert(Position(p.sampleReadyIcon) < Position(p.sampleReadyNumber) and Position(p.sampleReadyNumber) == appearanceModule.ReadyGeometry(PriestShieldTrackerDB.groupOptions.weakenedSoul,1).contentWidth/2)
+assert(p.sampleReadyLabel.alpha == 0 and p.sampleReadyIcon.shown)
+''')
+
+case("countdown reserves space for wide decimal digits at every editable size", "", r'''
+Command("edit"); ClickGroup("weakenedSoul")
+local c=PriestShieldTrackerEditSettings.controls
+local number=Find("AuraContainer").slots.weakenedSoul.button.durationText
+number.GetStringWidth=function() error("Do not measure the native countdown") end
+local probe
+for _, f in ipairs(frames) do if f.parent == UIParent and f.text == "88.8" then probe=f end end
+assert(probe)
+probe.GetStringWidth=function(self) assert(self.text == "88.8"); return self.fontSize * 3 end
+c.hideText:SetChecked(true); c.hideText.scripts.OnClick(c.hideText)
+for _, scale in ipairs({50,100,150,200}) do
+    c.groupScale:SetValue(scale)
+    for font=9,28 do
+        c.fontSize:SetValue(font)
+        assert(number.width >= 56 * font / 16 * scale / 100)
+        assert(number.maxLines == 1 and not number.wordWrap and not number.nonSpaceWrap)
+        assert(sample.wsTime.width == number.width)
+    end
+end
+assert(Find("AuraContainer").slots.weakenedSoul.button.durationOptions.binding.formatter:FormatNumber(14.26) == "14.3")
+''')
+
+case("group display choices stay isolated and appearance reset preserves them", "", r'''
+Command("edit"); ClickGroup("shield"); local c=PriestShieldTrackerEditSettings.controls
+c.hideText:SetChecked(true); c.hideText.scripts.OnClick(c.hideText)
+c.healthScale:SetChecked(true); c.healthScale.scripts.OnClick(c.healthScale)
+assert(bar.absorbLabel.alpha == 0 and sample.ws.alpha == 1)
+ClickGroup("weakenedSoul")
+assert(not c.hideText:GetChecked() and not c.healthScale.shown)
+c.invertCountdown:SetChecked(true); c.invertCountdown.scripts.OnClick(c.invertCountdown)
+c.crossOff.scripts.OnClick()
+Command("settings"); local p=PriestShieldTrackerOptions
+assert(p.hideText == nil and p.healthScale == nil and p.sampleReadyIcon.shown and not p.sampleReadyCross.shown)
+for _, caption in ipairs({"Party and raid frames","Shadow Word: Death"}) do
+    assert(p.sections[caption].heading.fontSize == 18 and p.sections[caption].divider.height == 1)
+end
+p.resetButton.scripts.OnClick()
+assert(PriestShieldTrackerDB.groupOptions.shield.hideText and PriestShieldTrackerDB.groupOptions.shield.healthScale)
+assert(PriestShieldTrackerDB.groupOptions.weakenedSoul.invertCountdown and not PriestShieldTrackerDB.groupOptions.weakenedSoul.crossIcon)
+Command("edit"); ClickGroup("weakenedSoul"); PriestShieldTrackerEditSettings.resetButton.scripts.OnClick()
+assert(not PriestShieldTrackerDB.groupOptions.weakenedSoul.invertCountdown and PriestShieldTrackerDB.groupOptions.weakenedSoul.crossIcon)
+assert(PriestShieldTrackerDB.groupOptions.shield.hideText and PriestShieldTrackerDB.groupOptions.shield.healthScale)
+''')
+
+case("simple and ornate Potion choices share native liquid but retain distinct original shells", "", r'''
+Command("settings"); local p=PriestShieldTrackerOptions
+assert(p.style.choices[4].text == "Potion (Simple)" and p.style.choices[5].text == "Potion (Ornate)")
+local fx, count=bar.liquid,#frames
+for i=1,4 do
+    p.style:Choose("Potion (Ornate)")
+    assert(PriestShieldTrackerDB.appearance.style == "potion_ornate" and fx.mode == "potion_ornate")
+    assert(fx.glass.asset:find("OrnatePotionGlass",1,true) and fx.shellLeft.asset:find("OrnatePotionLeft",1,true))
+    assert(fx.masksActive and fx.body.allPoints == bar.texture and fx.body.asset:find("PotionMotion",1,true))
+    assert(fx.waterMask and fx.bubbles[1].masks[fx.waterMask])
+    Tick(.1); local first=fx.body.texCoord[1]; Tick(.1); assert(fx.body.texCoord[1] ~= first)
+    Fire("UNIT_ABSORB_AMOUNT_CHANGED"); assert(fx.slosh == 1)
+    p.style:Choose("Potion (Simple)")
+    assert(fx.glass.asset:find("PotionChamberGlass",1,true) and fx.masksActive)
+end
+assert(#frames == count)
+p.style:Choose("Classic"); assert(not fx.clip.shown and not fx.masksActive)
+''')
+
+case("ornate Potion restores saved choices and renders restricted combat values natively", r'''
+PriestShieldTrackerDB={appearance={style="potion_ornate",preset="Holy"},groupOptions={shield={hideText=true,keepNumbers=true}}}
+''', r'''
+assert(bar.liquid.shellRight.asset:find("OrnatePotionRight",1,true))
+assert(bar.absorbLabel.alpha == 0 and bar.amountText.alpha == 1)
+bar.texture.GetWidth=function() error("Cannot measure native fill") end
+bar.texture.GetPoint=function() error("Cannot inspect native fill anchors") end
+combat=true; absorb=secret; Fire("PLAYER_REGEN_DISABLED")
+for i=1,60 do Tick(.02) end
+assert(rawequal(bar.value,secret) and bar.liquid.clock > 0 and BlockedWrites() == 0)
+absorb=secretZero; Fire("UNIT_ABSORB_AMOUNT_CHANGED"); assert(not bar:IsRendered())
+''')
+
+case("settings Shield Ready preview loops from 15 through zero without affecting live timers", "", r'''
+Command("settings"); local p=PriestShieldTrackerOptions
+p.sample.scripts.OnShow()
+assert(p.sampleReadyNumber.text == "15.0")
+local native = Find("AuraContainer").slots.weakenedSoul.button.durationText
+local binding = Find("AuraContainer").slots.weakenedSoul.button.durationOptions.binding
+local liveValue=bar.value
+Tick(3); assert(p.sampleReadyNumber.text == "12.0")
+Tick(11.9); assert(p.sampleReadyNumber.text == "0.1")
+Tick(.1); assert(p.sampleReadyNumber.text == "0.0")
+Tick(.6); assert(p.sampleReadyNumber.text == "0.0")
+Tick(.21); assert(p.sampleReadyNumber.text == "15.0")
+assert(bar.value == liveValue and Find("AuraContainer").slots.weakenedSoul.button.durationText == native)
+assert(Find("AuraContainer").slots.weakenedSoul.button.durationOptions.binding == binding)
+Tick(2); p.sample.scripts.OnShow(); assert(p.sampleReadyNumber.text == "15.0")
+''')
+
+case("settings ready row is centered for text, icon, number, and inverted arrangements", "", r'''
+Command("settings"); local p=PriestShieldTrackerOptions
+local settings=PriestShieldTrackerDB.groupOptions.weakenedSoul
+for _, hidden in ipairs({false,true}) do
+    for _, numbers in ipairs({false,true}) do
+        for _, icons in ipairs({false,true}) do
+            for _, inverted in ipairs({false,true}) do
+                settings.hideText,settings.keepNumbers,settings.showIcon,settings.invertCountdown=hidden,numbers,icons,inverted
+                p.scripts.OnShow()
+                local low,high
+                for _, part in ipairs({p.sampleReadyLabel,p.sampleReadyNumber,p.sampleReadyIcon}) do
+                    if part.shown and part.alpha ~= 0 then
+                        local point=part.points[1]
+                        assert(point[3] == "TOP")
+                        local right=point[4]
+                        low=math.min(low or right-part.width,right-part.width)
+                        high=math.max(high or right,right)
+                    end
+                end
+                if low then assert(math.abs(low+high) < .001) end
+            end
+        end
+    end
+end
+Command("edit"); ClickGroup("weakenedSoul")
+assert(PriestShieldTrackerEditSettings.controls.invertCountdown.caption.text == "Invert countdown")
+''')
+
 print(f"{cases_run} logic checks passed; live client validation remains required.")
+
+# These checked-in assets are the render primitives, not screenshots. Check the
+# cell geometry and fractional alpha responsible for the smooth silhouette.
+import struct
+for name in ('LiquidEdge',):
+    data = (ROOT / 'Media' / (name + '.tga')).read_bytes()
+    assert data[2] == 2 and data[16] == 32, name
+    assert struct.unpack_from('<HH', data, 12) == (1024, 1024), name
+    offset = 18 + data[0]
+    alpha = data[offset+3:offset+1024*1024*4:4]
+    assert len(set(alpha)) > 32 and 0 in alpha and 255 in alpha, name
+print('PASS antialiased fluid atlas dimensions, alpha coverage, and native texture format')
+for name in ('PotionChamberMaskLeft', 'PotionChamberMaskRight'):
+    data=(ROOT / 'Media' / (name+'.tga')).read_bytes()
+    assert struct.unpack_from('<HH',data,12) == (1024,128) and data[16] == 32
+    offset=18+data[0]; alpha=data[offset+3:offset+1024*128*4:4]
+    assert 0 in alpha and 255 in alpha and any(0 < value < 255 for value in alpha)
+print('PASS antialiased potion interior masks')
+data=(ROOT/'Media/PotionMotion.tga').read_bytes()
+assert struct.unpack_from('<HH',data,12) == (2048,2048) and data[16] == 32
+offset=18+data[0]
+def opacity(x,y):
+    row=y if data[17]&32 else 2047-y
+    return data[offset+(row*2048+x)*4+3]
+# High-energy, quarter-cycle tilt must have a visibly different water height at
+# opposite ends; this catches an animation that is merely a subtle shimmer.
+frame=3*128+32
+ox,oy=frame%16*128,frame//16*64
+surface_left=next(y for y in range(2,62) if opacity(ox+6,oy+y)>=128)
+surface_right=next(y for y in range(2,62) if opacity(ox+121,oy+y)>=128)
+assert surface_right-surface_left >= 12
+print('PASS Potion motion atlas and pronounced sloshing surface')
+
+for name in ('OrnatePotionLeft','OrnatePotionGlass','OrnatePotionRight'):
+    data=(ROOT/'Media'/(name+'.tga')).read_bytes()
+    assert struct.unpack_from('<HH',data,12) == (128,128) and data[16] == 32
+    offset=18+data[0]
+    alpha=data[offset+3:offset+128*128*4:4]
+    assert max(alpha) > 240 and min(alpha) < 32
+    assert data != (ROOT/'Media'/(name.replace('OrnatePotion','PotionChamber')+'.tga')).read_bytes()
+print('PASS original ornate frame slices, transparency, and native texture format')

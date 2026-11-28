@@ -10,11 +10,13 @@ local SHIELD_IDS = {
 }
 local defaults = { x = 0, y = -145, width = 260, barHeight = 19, scale = 1, locked = true }
 local groupDefaults = {
-    weakenedSoul = { enabled = true, scale = 1, fontSize = 16, iconSize = 20, showIcon = true },
-    shield = { enabled = true, scale = 1, fontSize = 12 },
+    weakenedSoul = { enabled = true, scale = 1, fontSize = 16, iconSize = 20, showIcon = true, crossIcon = true, invertCountdown = false, hideText = false, keepNumbers = true },
+    shield = { enabled = true, scale = 1, fontSize = 12, hideText = false, keepNumbers = true, healthScale = false },
+    shadowform = ns.Shadowform.defaults,
 }
 local db, hud, bar, amountText, container, preview, liveRoot, auraRoot
 local maximum, previousAmount, hasReference, previewStarted
+local awaitingAbsorbReference, pendingShieldCast
 local initialized, pendingLayout = false, false
 local nativeFailure
 local shieldButton, absorbLabel
@@ -41,8 +43,7 @@ local parts = {
 }
 
 local function ReadyWidth()
-    local options = db.groupOptions.weakenedSoul
-    return (154 + ns.ReadyLabelWidth - 112) * options.fontSize / 16 + 8 + (options.showIcon and options.iconSize + 6 or 0)
+    return Appearance.ReadyGeometry(db.groupOptions.weakenedSoul, 1).width
 end
 
 local function FontSize(size, group, role)
@@ -53,6 +54,7 @@ end
 local groups = {
     weakenedSoul = { title = "Shield Ready and countdown", y = 0, height = 26, width = 188 },
     shield = { title = "Shield bars, text and countdown", y = -27, height = 47 },
+    shadowform = { title = "Shadowform reminder", independent = true },
 }
 
 local function PlacePart(region, key, relativeBar, relativeLabel)
@@ -62,6 +64,11 @@ local function PlacePart(region, key, relativeBar, relativeLabel)
     local group = (key == "weakenedLabel" or key == "weakenedTime" or key == "weakenedIcon") and "weakenedSoul" or "shield"
     local offset = db.groups[group]
     local options, baseY = db.groupOptions[group], groups[group].y
+    if group == "weakenedSoul" then
+        local role = key == "weakenedTime" and "number" or (key == "weakenedIcon" and "icon" or "label")
+        Appearance.PlaceReadyPart(region, role, options, hud, "TOPRIGHT", offset.x, offset.y - 13 * options.scale)
+        return
+    end
     -- The absorb label and amount inherit movement through their bar anchor.
     local x, y = spec.relative and 0 or offset.x, spec.relative and 0 or offset.y
     local relative = spec.relative and (relativeBar or bar) or hud
@@ -69,8 +76,6 @@ local function PlacePart(region, key, relativeBar, relativeLabel)
     if not ns.CanAccessRegion(relative) then pendingLayout = true; return end
     region:ClearAllPoints()
     local partX, partY = spec.x, spec.y
-    if key == "weakenedLabel" then partX = -(options.showIcon and options.iconSize + 6 or 0) end
-    if key == "weakenedTime" then partX = -ReadyWidth() end
     if key == "duration" then partY = -27 - db.barHeight - 2 end
     if key == "shieldLabel" or key == "shieldTime" then partY = -27 - db.barHeight - 10 end
     partX = partX * options.scale
@@ -79,8 +84,6 @@ local function PlacePart(region, key, relativeBar, relativeLabel)
     if spec.height and not spec.width then
         region:SetSize(db.width * options.scale, (key == "absorb" and db.barHeight or spec.height) * options.scale)
     end
-    if key == "weakenedLabel" then region:SetWidth((spec.width + ns.ReadyLabelWidth - 112) * options.fontSize / 16 * options.scale) end
-    if key == "weakenedIcon" then region:SetSize(options.iconSize * options.scale, options.iconSize * options.scale) end
 end
 
 local function LayoutParts()
@@ -91,6 +94,7 @@ local function LayoutParts()
     PlacePart(absorbLabel, "absorbLabel")
     PlacePart(amountText, "absorbAmount")
     if not InCombatLockdown() then
+        Appearance.UpdateTextVisibility()
         for key, region in pairs(nativeParts) do PlacePart(region, key) end
         for _, entry in ipairs(textRegions) do
             local size = FontSize(entry.size, entry.group, entry.role)
@@ -101,35 +105,47 @@ local function LayoutParts()
                 else pendingLayout = true end
             end
         end
-        local showIcon = db.groupOptions.weakenedSoul.showIcon
-        for _, region in ipairs({ nativeParts.weakenedIcon, nativeReadyCross }) do
-            if ns.CanAccessRegion(region) then region:SetShown(showIcon)
-            else pendingLayout = true end
+        local ready = db.groupOptions.weakenedSoul
+        for _, entry in ipairs({ { nativeParts.weakenedIcon, ready.showIcon }, { nativeReadyCross, ready.showIcon and ready.crossIcon } }) do
+            if entry[1] then
+                if ns.CanAccessRegion(entry[1]) then entry[1]:SetShown(entry[2])
+                else pendingLayout = true end
+            end
         end
     end
     if preview then
         for key in pairs(parts) do PlacePart(preview.parts[key], key, preview.absorb, preview.ws) end
     end
     local shieldScale = db.groupOptions.shield.scale
+    bar.labelGap = 6 * shieldScale
+    if preview then preview.absorb.labelGap = 6 * shieldScale end
     if bar.edge then bar.edge:SetSize(2 * shieldScale, db.barHeight * shieldScale) end
     if preview and preview.absorb.edge then preview.absorb.edge:SetSize(2 * shieldScale, db.barHeight * shieldScale) end
     Appearance.Layout(bar, db.width * shieldScale, db.barHeight * shieldScale)
     if preview then Appearance.Layout(preview.absorb, db.width * shieldScale, db.barHeight * shieldScale) end
+    ns.Shadowform.Layout()
     for key, handle in pairs(handles) do
         local spec, offset = groups[key], db.groups[key]
         handle:ClearAllPoints()
-        local point = spec.width and "TOPRIGHT" or "TOPLEFT"
-        handle:SetPoint(point, hud, point, offset.x, spec.y + offset.y)
         local options = db.groupOptions[key]
-        local width = key == "weakenedSoul" and ReadyWidth() or db.width
-        local height = key == "weakenedSoul" and math.max(26 * options.fontSize / 16, options.showIcon and options.iconSize + 6 or 0)
-            or db.barHeight + 28
-        handle:SetSize(width * options.scale, height * options.scale)
-        handle.disabledText:SetWidth(math.max(40, width * options.scale - 12))
+        if spec.independent then
+            local frame = ns.Shadowform.GetFrame()
+            handle:SetPoint("CENTER", frame, "CENTER"); handle:SetSize(frame:GetWidth(), frame:GetHeight())
+        else
+            local point = spec.width and "TOPRIGHT" or "TOPLEFT"
+            handle:SetPoint(point, hud, point, offset.x, spec.y + offset.y)
+            local width = key == "weakenedSoul" and ReadyWidth() or db.width
+            local height = key == "weakenedSoul" and math.max(26 * options.fontSize / 16, options.showIcon and options.iconSize + 6 or 0)
+                or db.barHeight + 28
+            handle:SetSize(width * options.scale, height * options.scale)
+        end
+        handle.disabledText:SetWidth(math.max(40, handle:GetWidth() - 12))
         -- Disabled groups stay selectable in Edit Mode so they can be enabled again.
-        handle:SetShown(not db.locked)
-        handle.disabledText:SetShown(not db.locked and not options.enabled)
+        local available = key ~= "shadowform" or ns.Shadowform.IsLearned()
+        handle:SetShown(not db.locked and available)
+        handle.disabledText:SetShown(not db.locked and available and not options.enabled)
     end
+    ns.Shadowform.Refresh()
     ns.Execute.Refresh()
 end
 
@@ -159,6 +175,7 @@ local function Text(parent, size, r, g, b, group, role)
         local key = group == "weakenedSoul" and (role == "cross" and "cross" or "ready")
             or (role == "number" and "numbers" or "labels")
         Appearance.Text(text, key)
+        if role ~= "cross" then Appearance.DisplayText(text, role == "number" and "number" or "label", group) end
     end
     text:SetShadowOffset(1, -1)
     return text
@@ -214,6 +231,36 @@ local function SetMaximum(value)
     bar:SetMinMaxValues(0, value)
 end
 
+local function LearnReference(amount)
+    if Secret(amount) then
+        SetMaximum(amount) -- Native-only snapshot; never compare it or save it.
+    elseif type(amount) == "number" and amount > 0 then
+        SetMaximum(amount)
+        db.reference = amount
+    end
+end
+
+local function TrackShieldCast(event, unit, targetOrGUID, guidOrSpell, spellID)
+    if Secret(unit) or unit ~= "player" then return end
+    if event == "UNIT_SPELLCAST_SENT" then
+        pendingShieldCast = nil
+        if Secret(spellID) or not SHIELD_IDS[spellID] or Secret(targetOrGUID)
+            or Secret(guidOrSpell) or type(guidOrSpell) ~= "string" then return end
+        local name, realm
+        if UnitName then name, realm = UnitName("player") end
+        if Secret(name) or Secret(realm) or type(name) ~= "string" then return end
+        local fullName = realm and realm ~= "" and name .. "-" .. realm or name
+        if targetOrGUID == "player" or targetOrGUID == name or targetOrGUID == fullName then
+            pendingShieldCast = { guid = guidOrSpell, started = GetTime() }
+        end
+    elseif pendingShieldCast and not Secret(targetOrGUID) and targetOrGUID == pendingShieldCast.guid then
+        if event == "UNIT_SPELLCAST_SUCCEEDED" then
+            pendingShieldCast.succeeded = true
+            pendingShieldCast.sampleAt = GetTime() + 0.1
+        else pendingShieldCast = nil end
+    end
+end
+
 local function TimerOptions()
     if not timerFormatter then
         timerFormatter = C_StringUtil.CreateNumericRuleFormatter()
@@ -227,26 +274,47 @@ local function TimerOptions()
     return { binding = binding }
 end
 
-local function UpdateAbsorb()
+local function UpdateAbsorb(absorbChanged)
     if not initialized then return end
     local amount = UnitGetTotalAbsorbs("player")
+    local capture = absorbChanged and awaitingAbsorbReference
+    if pendingShieldCast then
+        if GetTime() - pendingShieldCast.started > 2 then pendingShieldCast = nil
+        elseif pendingShieldCast.succeeded then
+            if pendingShieldCast.hasAmount or absorbChanged or GetTime() >= pendingShieldCast.sampleAt then
+                local snapshot = amount
+                if pendingShieldCast.hasAmount then snapshot = pendingShieldCast.amount end
+                LearnReference(snapshot)
+                awaitingAbsorbReference, pendingShieldCast = false, nil
+            end
+        elseif absorbChanged then
+            pendingShieldCast.amount, pendingShieldCast.hasAmount = amount, true
+        end
+    end
+    if capture then LearnReference(amount); awaitingAbsorbReference = false end
     if not Secret(amount) then
         if type(amount) ~= "number" then amount = 0 end
         -- Learn the total at application/increase, never lower the reference
         -- merely because damage depleted it. Secret values never enter the DB.
         if amount > 0 and ((previousAmount and amount > previousAmount)
-            or (not previousAmount and (not hasReference or amount > maximum))) then
-            SetMaximum(amount)
-            db.reference = amount
+            or (not previousAmount and (not hasReference or (not Secret(maximum) and amount > maximum)))) then
+            LearnReference(amount)
         end
         previousAmount = amount
     else
         previousAmount = nil
     end
-    if not hasReference then
-        -- A first login in combat may have no readable full shield yet.
-        -- Max health provides a native-safe fallback, without a zero maximum.
+    if db.groupOptions.shield.healthScale then
         bar:SetMinMaxValues(0, UnitHealthMax("player"))
+    else
+        if not hasReference and Secret(amount) then
+            -- Start from the first observed amount, even on a restricted reload.
+            -- The first absorb event replaces a potentially empty login snapshot.
+            SetMaximum(amount)
+            awaitingAbsorbReference = true
+        end
+        if hasReference then bar:SetMinMaxValues(0, maximum)
+        else bar:SetMinMaxValues(0, 1) end
     end
     Appearance.SetValue(bar, amount)
     amountText:SetFormattedText("%.0f", amount)
@@ -310,7 +378,7 @@ local function NativeTimer(button, shield)
         local name = Text(button, 16, 0.94, 0.88, 0.74, "weakenedSoul")
         name:SetJustifyH("RIGHT")
         name:SetText(L["Shield Ready"])
-        local countdown = Text(button, 18, 0.94, 0.88, 0.74, "weakenedSoul")
+        local countdown = Text(button, 18, 0.94, 0.88, 0.74, "weakenedSoul", "number")
         countdown:SetJustifyH("LEFT")
         button:SetDurationText(countdown, TimerOptions())
         nativeParts.weakenedLabel = name
@@ -322,7 +390,7 @@ local function NativeTimer(button, shield)
         PlacePart(countdown, "weakenedTime")
         PlacePart(nativeParts.weakenedIcon, "weakenedIcon")
         nativeParts.weakenedIcon:SetShown(db.groupOptions.weakenedSoul.showIcon)
-        nativeReadyCross:SetShown(db.groupOptions.weakenedSoul.showIcon)
+        nativeReadyCross:SetShown(db.groupOptions.weakenedSoul.showIcon and db.groupOptions.weakenedSoul.crossIcon)
     end
 end
 
@@ -370,16 +438,17 @@ local function BuildPreview()
     preview:SetAllPoints()
     preview:SetFrameLevel(bar:GetFrameLevel() + 5)
     preview.absorb, preview.absorbLabel, preview.absorbAmount = BuildAbsorb(preview)
+    preview.absorb.fluidDemo = true
     preview.ws = Text(preview, 16, 0.94, 0.88, 0.74, "weakenedSoul")
     preview.ws:SetPoint("TOPLEFT", 0, -4)
     preview.ws:SetText(L["Shield Ready"])
     preview.ws:SetJustifyH("RIGHT")
-    preview.wsTime = Text(preview, 18, 0.94, 0.88, 0.74, "weakenedSoul")
+    preview.wsTime = Text(preview, 18, 0.94, 0.88, 0.74, "weakenedSoul", "number")
     preview.wsTime:SetPoint("TOPRIGHT", 0, -3)
     preview.wsTime:SetJustifyH("LEFT")
     preview.readyIcon, preview.readyCross = BuildReadyIcon(preview)
     preview.readyIcon:SetShown(db.groupOptions.weakenedSoul.showIcon)
-    preview.readyCross:SetShown(db.groupOptions.weakenedSoul.showIcon)
+    preview.readyCross:SetShown(db.groupOptions.weakenedSoul.showIcon and db.groupOptions.weakenedSoul.crossIcon)
     preview.duration = NewBar(preview, 3, 0.63, 0.43, 0.94)
     Appearance.Attach(preview.duration, "duration")
     preview.duration:SetPoint("TOPLEFT", 0, -48)
@@ -401,46 +470,49 @@ end
 
 local function BuildHandles()
     for key, spec in pairs(groups) do
-        local groupKey = key
-        local handle = CreateFrame("Frame", nil, hud)
-        handles[groupKey] = handle
-        handle:SetFrameStrata("DIALOG")
-        handle.groupKey = groupKey
-        handle:SetFrameLevel(preview:GetFrameLevel() + 5)
-        handle:EnableMouse(true)
-        handle:RegisterForDrag("LeftButton")
-        local background = handle:CreateTexture(nil, "BACKGROUND")
-        handle.selection = background
-        background:SetAllPoints()
-        background:SetColorTexture(0.65, 0.45, 1, 0.18)
-        handle.disabledText = Text(handle, 11, 0.85, 0.83, 0.9)
-        handle.disabledText:SetPoint("CENTER")
-        handle.disabledText:SetText(L["Disabled - click for settings"])
-        handle:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(string.format(L["%s: drag to move, click for settings"], L[spec.title]))
-            GameTooltip:Show()
-        end)
-        handle:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        handle:SetScript("OnMouseUp", function(_, button)
-            if button == "LeftButton" and not db.locked and not InCombatLockdown() then ShowSettings(groupKey) end
-        end)
-        handle:SetScript("OnDragStart", function(self)
-            if db.locked or InCombatLockdown() then return end
-            GameTooltip:Hide()
-            ShowSettings(groupKey)
-            local startX, startY = GetCursorPosition()
-            local initialX, initialY = db.groups[groupKey].x, db.groups[groupKey].y
-            self:SetScript("OnUpdate", function()
-                if InCombatLockdown() then self:SetScript("OnUpdate", nil); return end
-                local x, y = GetCursorPosition()
-                local scale = hud:GetEffectiveScale()
-                db.groups[groupKey].x = initialX + (x - startX) / scale
-                db.groups[groupKey].y = initialY + (y - startY) / scale
-                LayoutParts()
+        if (key ~= "shadowform" or ns.Shadowform.IsLearned()) and not handles[key] then
+            local groupKey = key
+            local independent = spec.independent
+            local handle = CreateFrame("Frame", nil, independent and UIParent or hud)
+            handles[groupKey] = handle
+            handle:SetFrameStrata("DIALOG")
+            handle.groupKey = groupKey
+            handle:SetFrameLevel(preview:GetFrameLevel() + 5)
+            handle:EnableMouse(true)
+            handle:RegisterForDrag("LeftButton")
+            local background = handle:CreateTexture(nil, "BACKGROUND")
+            handle.selection = background
+            background:SetAllPoints()
+            background:SetColorTexture(0.65, 0.45, 1, 0.18)
+            handle.disabledText = Text(handle, 11, 0.85, 0.83, 0.9)
+            handle.disabledText:SetPoint("CENTER")
+            handle.disabledText:SetText(L["Disabled - click for settings"])
+            handle:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:SetText(string.format(L["%s: drag to move, click for settings"], L[spec.title]))
+                GameTooltip:Show()
             end)
-        end)
-        handle:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+            handle:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            handle:SetScript("OnMouseUp", function(_, button)
+                if button == "LeftButton" and not db.locked and not InCombatLockdown() then ShowSettings(groupKey) end
+            end)
+            handle:SetScript("OnDragStart", function(self)
+                if db.locked or InCombatLockdown() then return end
+                GameTooltip:Hide()
+                ShowSettings(groupKey)
+                local startX, startY = GetCursorPosition()
+                local initialX, initialY = db.groups[groupKey].x, db.groups[groupKey].y
+                self:SetScript("OnUpdate", function()
+                    if InCombatLockdown() then self:SetScript("OnUpdate", nil); return end
+                    local x, y = GetCursorPosition()
+                    local scale = (independent and UIParent or hud):GetEffectiveScale()
+                    db.groups[groupKey].x = initialX + (x - startX) / scale
+                    db.groups[groupKey].y = initialY + (y - startY) / scale
+                    LayoutParts()
+                end)
+            end)
+            handle:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+        end
     end
 end
 
@@ -452,7 +524,7 @@ local function TickPreview()
     preview.ws:SetShown(readyEnabled and remaining > 0)
     preview.wsTime:SetShown(readyEnabled and remaining > 0)
     preview.readyIcon:SetShown(readyEnabled and remaining > 0 and db.groupOptions.weakenedSoul.showIcon)
-    preview.readyCross:SetShown(readyEnabled and remaining > 0 and db.groupOptions.weakenedSoul.showIcon)
+    preview.readyCross:SetShown(readyEnabled and remaining > 0 and db.groupOptions.weakenedSoul.showIcon and db.groupOptions.weakenedSoul.crossIcon)
     preview.wsTime:SetFormattedText("%.1f", remaining)
     preview.duration:SetValue(30 - elapsed)
     preview.time:SetFormattedText("%.1f", 30 - elapsed)
@@ -461,13 +533,14 @@ local function TickPreview()
     preview.duration:SetShown(shieldEnabled and absorb > 0)
     preview.label:SetShown(shieldEnabled and absorb > 0)
     preview.time:SetShown(shieldEnabled and absorb > 0)
-    preview.absorb:SetMinMaxValues(0, 1100)
+    preview.absorb:SetMinMaxValues(0, db.groupOptions.shield.healthScale and 2400 or 1100)
     Appearance.SetValue(preview.absorb, absorb)
     preview.absorbAmount:SetFormattedText("%.0f", absorb)
 end
 
 StopPreview = function()
     previewStarted = nil
+    ns.Shadowform.SetEditing(false)
     hud:SetScript("OnUpdate", nil)
     preview:Hide()
     -- Only toggle our ordinary wrapper, including at combat entry. Never
@@ -479,6 +552,7 @@ end
 
 StartPreview = function()
     previewStarted = GetTime()
+    ns.Shadowform.SetEditing(not db.locked)
     liveRoot:Hide()
     ns.Execute.SetPreview(true)
     preview:Show()
@@ -519,7 +593,10 @@ local function AddSettingsSlider(panel, key, caption, low, high, step, y, format
         fontSize = "Change the text size for this display group.",
         width = "Change the width of the absorb and shield expiration bars.",
         barHeight = "Change the height of the absorb bar.",
-        iconSize = "Change the size of the crossed-out shield beside your personal Weakened Soul countdown.",
+        iconSize = function()
+            return selectedGroup == "shadowform" and "Change the icon size for this display group."
+                or "Change the icon size for this display group."
+        end,
     }
     ns.Options.Tooltip(slider, caption, descriptions[key])
     return slider
@@ -588,6 +665,9 @@ local function BuildSettingsPanel()
         Layout(); TickPreview()
     end)
     ns.Options.Tooltip(enabled, "Enabled", function()
+        if selectedGroup == "shadowform" then
+            return "Show a popup in combat with green-level enemies or harder. Hides in Shadowform or when combat ends."
+        end
         return selectedGroup == "shield"
             and "Show your remaining absorption and Power Word: Shield duration bars. Turn this off to hide both bars during play. You can still select this group in Edit Mode to turn it back on."
             or "Show your personal Weakened Soul countdown and Shield Ready indicator. Turn this off to hide this group during play. You can still select it in Edit Mode to turn it back on."
@@ -603,23 +683,51 @@ local function BuildSettingsPanel()
     AddSettingsSlider(panel, "barHeight", "Bar height", 12, 40, 1, -258, "%d",
         function() return db.barHeight end, function(value) db.barHeight = value end)
     AddSettingsSlider(panel, "iconSize", "Icon size", 12, 40, 1, -208, "%d",
-        function() return db.groupOptions.weakenedSoul.iconSize end,
-        function(value) db.groupOptions.weakenedSoul.iconSize = value end)
-    local showIcon = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-    panel.controls.showIcon = showIcon
-    showIcon:SetSize(26, 26); showIcon:SetPoint("TOPLEFT", 18, -254)
-    showIcon:SetHitRectInsets(0, -230, 0, 0)
-    local iconLabel = Text(showIcon, 12)
-    iconLabel:SetPoint("LEFT", showIcon, "RIGHT", 4, 0)
-    iconLabel:SetText(L["Show crossed-out shield icon"])
-    iconLabel:SetWidth(232); iconLabel:SetJustifyH("LEFT")
-    showIcon.refresh = function() showIcon:SetChecked(db.groupOptions.weakenedSoul.showIcon) end
-    showIcon:SetScript("OnClick", function(self)
-        if updatingControls or InCombatLockdown() or db.locked or selectedGroup ~= "weakenedSoul" then return end
-        db.groupOptions.weakenedSoul.showIcon = self:GetChecked() and true or false
-        Layout(); TickPreview()
+        function() return db.groupOptions[selectedGroup == "shadowform" and "shadowform" or "weakenedSoul"].iconSize end,
+        function(value) if selectedGroup ~= "shield" then db.groupOptions[selectedGroup].iconSize = value end end)
+    panel.sizeHeading = Text(panel, 16); panel.sizeHeading:SetText(L["Size"])
+    panel.displayHeading = Text(panel, 16); panel.displayHeading:SetText(L["Display"])
+    local function Check(key, caption, description)
+        local check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+        panel.controls[key] = check
+        check:SetSize(26, 26); check:SetHitRectInsets(0, -230, 0, 0)
+        check.caption = Text(check, 12)
+        check.caption:SetPoint("LEFT", check, "RIGHT", 4, 0)
+        check.caption:SetText(L[caption]); check.caption:SetWidth(232); check.caption:SetJustifyH("LEFT")
+        check.refresh = function() check:SetChecked(db.groupOptions[selectedGroup][key] == true) end
+        check:SetScript("OnClick", function(self)
+            if updatingControls or InCombatLockdown() or db.locked then return end
+            if type(db.groupOptions[selectedGroup][key]) ~= "boolean" then return end
+            db.groupOptions[selectedGroup][key] = self:GetChecked() and true or false
+            Layout(); TickPreview(); UpdateAbsorb(); ShowSettings(selectedGroup); ns.Options.Refresh()
+        end)
+        if description then ns.Options.Tooltip(check, caption, description) end
+        return check
+    end
+    Check("hideText", "Hide display text") -- Deliberately no hover tooltip.
+    Check("keepNumbers", "Keep numbers", function()
+        return selectedGroup == "weakenedSoul" and "Keep the countdown visible when text is hidden."
+            or "Keep the absorb amount and shield timer visible when text is hidden."
     end)
-    ns.Options.Tooltip(showIcon, "Crossed-out shield icon", "Show a crossed-out shield beside your personal countdown while Weakened Soul prevents you from shielding yourself again.")
+    Check("showIcon", "Show icon", "Show the icon for this group.")
+    Check("invertCountdown", "Invert countdown", "Place the countdown after the text and icon.")
+    Check("healthScale", "Scale absorb bar to maximum health", "On: a full bar equals your maximum health. Off: a new shield starts full.")
+    panel.iconStyleLabel = Text(panel, 12); panel.iconStyleLabel:SetText(L["Icon style"])
+    for _, choice in ipairs({ {"crossOn", "With cross", true}, {"crossOff", "Without cross", false} }) do
+        local key, caption, value = choice[1], choice[2], choice[3]
+        local radio = CreateFrame("CheckButton", nil, panel, "UIRadioButtonTemplate")
+        panel.controls[key] = radio
+        radio:SetSize(20, 20); radio:SetHitRectInsets(0, -228, 0, 0)
+        local label = Text(radio, 12); label:SetPoint("LEFT", radio, "RIGHT", 8, 0)
+        label:SetText(L[caption]); label:SetWidth(228); label:SetJustifyH("LEFT")
+        radio.refresh = function() radio:SetChecked(db.groupOptions.weakenedSoul.crossIcon == value) end
+        radio:SetScript("OnClick", function()
+            if updatingControls or InCombatLockdown() or db.locked or selectedGroup ~= "weakenedSoul"
+                or not db.groupOptions.weakenedSoul.showIcon then return end
+            db.groupOptions.weakenedSoul.crossIcon = value
+            Layout(); TickPreview(); ShowSettings(selectedGroup); ns.Options.Refresh()
+        end)
+    end
     local help = Text(panel, 11, 0.75, 0.73, 0.8)
     help:SetPoint("BOTTOM", 0, 65)
     help:SetWidth(260)
@@ -631,7 +739,7 @@ local function BuildSettingsPanel()
     reset:SetScript("OnClick", function()
         if InCombatLockdown() or db.locked then return end
         for key, value in pairs(groupDefaults[selectedGroup]) do
-            if key ~= "showIcon" then db.groupOptions[selectedGroup][key] = value end
+            db.groupOptions[selectedGroup][key] = value
         end
         db.groups[selectedGroup] = { x = 0, y = 0 }
         if selectedGroup == "shield" then db.width, db.barHeight = defaults.width, defaults.barHeight end
@@ -650,6 +758,7 @@ end
 ShowSettings = function(group)
     if db.locked or InCombatLockdown() then return end
     selectedGroup = group or selectedGroup
+    if selectedGroup == "shadowform" and not ns.Shadowform.IsLearned() then ClearGroupFocus(); return end
     focusedGroup = selectedGroup
     for key, handle in pairs(handles) do
         handle.selection:SetColorTexture(0.65, 0.45, 1, key == focusedGroup and 0.36 or 0.18)
@@ -658,12 +767,38 @@ ShowSettings = function(group)
     updatingControls = true
     local controls = settingsPanel.controls
     for key, control in pairs(controls) do if control.refresh then control.refresh() end end
-    controls.width:SetShown(selectedGroup == "shield")
-    controls.barHeight:SetShown(selectedGroup == "shield")
-    controls.iconSize:SetShown(selectedGroup == "weakenedSoul")
-    controls.showIcon:SetShown(selectedGroup == "weakenedSoul")
-    settingsPanel:SetHeight(selectedGroup == "shield" and 404 or 394)
-    settingsPanel.subtitle:SetText(L[selectedGroup == "shield" and "Absorb display" or "Shield Ready"])
+    for _, control in pairs(controls) do control:Hide() end
+    controls.enabled:Show()
+    local function Place(key, y, x)
+        local control = controls[key]
+        control:ClearAllPoints(); control:SetPoint("TOPLEFT", x or 18, y); control:Show()
+    end
+    settingsPanel.sizeHeading:ClearAllPoints(); settingsPanel.sizeHeading:SetPoint("TOPLEFT", 22, -108)
+    Place("groupScale", -146, 24); Place("fontSize", -196, 24)
+    local shield = selectedGroup == "shield"
+    local ready = selectedGroup == "weakenedSoul"
+    if shield then Place("width", -246, 24); Place("barHeight", -296, 24)
+    else Place("iconSize", -246, 24) end
+    local displayY = shield and -346 or -296
+    settingsPanel.displayHeading:ClearAllPoints(); settingsPanel.displayHeading:SetPoint("TOPLEFT", 22, displayY)
+    Place("hideText", displayY - 30)
+    if selectedGroup ~= "shadowform" then
+        Place("keepNumbers", displayY - 60, 36)
+        controls.keepNumbers:SetEnabled(db.groupOptions[selectedGroup].hideText)
+    end
+    if shield then Place("healthScale", displayY - 102)
+    else Place("showIcon", displayY - (ready and 94 or 66)) end
+    settingsPanel.iconStyleLabel:SetShown(ready)
+    if ready then
+        settingsPanel.iconStyleLabel:ClearAllPoints(); settingsPanel.iconStyleLabel:SetPoint("TOPLEFT", 26, -428)
+        Place("crossOn", -450, 36); Place("crossOff", -478, 36)
+        controls.crossOn:SetEnabled(db.groupOptions.weakenedSoul.showIcon)
+        controls.crossOff:SetEnabled(db.groupOptions.weakenedSoul.showIcon)
+        Place("invertCountdown", -514)
+    end
+    settingsPanel:SetHeight(ready and 650 or (shield and 580 or 480))
+    settingsPanel.subtitle:SetText(L[selectedGroup == "shadowform" and "Shadowform reminder"
+        or (selectedGroup == "shield" and "Absorb display" or "Shield Ready")])
     updatingControls = false
     settingsPanel:Show()
 end
@@ -728,9 +863,22 @@ local function Initialize()
     db.barHeight = math.max(12, math.min(40, db.barHeight))
     db.scale = math.max(0.5, math.min(2, db.scale))
     if type(db.groupOptions) ~= "table" then db.groupOptions = {} end
+    if type(db.groupOptions.shadowform) ~= "table" then db.groupOptions.shadowform = {} end
+    if type(db.groupOptions.shadowform.enabled) ~= "boolean" and type(db.shadowformEnabled) == "boolean" then
+        db.groupOptions.shadowform.enabled = db.shadowformEnabled
+    end
+    db.shadowformEnabled = nil
     for group, options in pairs(groupDefaults) do
         if type(db.groupOptions[group]) ~= "table" then db.groupOptions[group] = {} end
         local saved = db.groupOptions[group]
+        -- Carry the beta.12 global preferences into each affected group once.
+        if group ~= "shadowform" then
+            for _, key in ipairs({ "hideText", "keepNumbers", "healthScale" }) do
+                if options[key] ~= nil and type(saved[key]) ~= "boolean" and type(db.appearance[key]) == "boolean" then
+                    saved[key] = db.appearance[key]
+                end
+            end
+        end
         for key, value in pairs(options) do
             if type(saved[key]) ~= type(value) or (type(value) == "number" and (saved[key] ~= saved[key] or math.abs(saved[key]) > 10000)) then saved[key] = value end
         end
@@ -738,6 +886,7 @@ local function Initialize()
         saved.fontSize = math.max(9, math.min(28, saved.fontSize))
         if saved.iconSize then saved.iconSize = math.max(12, math.min(40, saved.iconSize)) end
     end
+    db.appearance.hideText, db.appearance.keepNumbers, db.appearance.healthScale = nil, nil, nil
     if type(db.groups) ~= "table" then
         -- Keep each group's main element where it was placed, then restore
         -- consistent internal spacing instead of retaining separate text offsets.
@@ -745,7 +894,7 @@ local function Initialize()
         db.groups = { weakenedSoul = previous.weakenedLabel, shield = previous.absorb }
     end
     db.positions = nil
-    for key in pairs(groups) do
+    for key in pairs(groupDefaults) do
         local position = db.groups[key]
         if type(position) ~= "table" then position = {}; db.groups[key] = position end
         for _, axis in ipairs({ "x", "y" }) do
@@ -801,6 +950,12 @@ local function Initialize()
     if type(db.reference) == "number" and db.reference > 0 then SetMaximum(db.reference) end
     BuildPreview()
     ns.Execute.Initialize(db)
+    ns.Shadowform.Initialize(db, function()
+        if not initialized then return end
+        if focusedGroup == "shadowform" and not ns.Shadowform.IsLearned() then ClearGroupFocus() end
+        if not InCombatLockdown() then BuildHandles() end
+        Layout()
+    end)
     local ok, failure = pcall(SetupNativeTimers)
     if not ok then
         nativeFailure = tostring(failure)
@@ -827,7 +982,7 @@ local function Initialize()
                 OpenEditMode(); ShowSettings("weakenedSoul")
             end
         end,
-        layout = function() Layout(); TickPreview() end,
+        layout = function() Layout(); TickPreview(); UpdateAbsorb() end,
     })
 end
 
@@ -841,6 +996,8 @@ events:RegisterUnitEvent("UNIT_ABSORB_AMOUNT_CHANGED", "player")
 events:RegisterUnitEvent("UNIT_AURA", "player")
 events:RegisterUnitEvent("UNIT_HEALTH", "player")
 events:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
+for _, event in ipairs({ "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED",
+    "UNIT_SPELLCAST_FAILED_QUIET", "UNIT_SPELLCAST_INTERRUPTED" }) do events:RegisterUnitEvent(event, "player") end
 -- Absorb events can be absent or arrive before the unit cache has settled.
 -- Refresh from the unit API independently of previews and native aura state.
 -- Restricted values still go directly to native widgets, never Lua arithmetic.
@@ -861,9 +1018,13 @@ events:SetScript("OnUpdate", function(_, elapsed)
         end
     end
 end)
-events:SetScript("OnEvent", function(_, event, argument)
+events:SetScript("OnEvent", function(_, event, argument, castTargetOrGUID, castGUIDOrSpell, spellID)
     if event == "PLAYER_LOGIN" then Initialize(); return end
     if not initialized then return end
+    if event:find("UNIT_SPELLCAST_", 1, true) == 1 then
+        TrackShieldCast(event, argument, castTargetOrGUID, castGUIDOrSpell, spellID)
+    end
+    if event == "UNIT_ABSORB_AMOUNT_CHANGED" then Appearance.Pulse() end
     if event == "GLOBAL_MOUSE_DOWN" then
         if not focusedGroup or not settingsPanel or not settingsPanel:IsShown() then return end
         -- Interacting with the selected group's controls retains selection.
@@ -887,11 +1048,12 @@ events:SetScript("OnEvent", function(_, event, argument)
         hud.moveHandle:Hide()
         for _, handle in pairs(handles) do handle:SetScript("OnUpdate", nil); handle:Hide() end
     elseif event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then
+        BuildHandles()
         Layout()
         Appearance.Apply(); ns.Options.Refresh()
         if not db.locked then StartPreview() end
     end
-    UpdateAbsorb()
+    UpdateAbsorb(event == "UNIT_ABSORB_AMOUNT_CHANGED")
 end)
 
 SLASH_PRIESTSHIELDTRACKER1 = "/priestshieldtracker"
@@ -905,6 +1067,7 @@ SlashCmdList.PRIESTSHIELDTRACKER = function(message)
         return
     end
     if command == "execute" then Print(ns.Execute.Status()); return end
+    if command == "shadowstatus" then Print(ns.Shadowform.Status()); return end
     if command == "glowdebug" then
         for _, line in ipairs(ns.Execute.DebugLines()) do Print(line) end
         return
@@ -943,11 +1106,12 @@ SlashCmdList.PRIESTSHIELDTRACKER = function(message)
         StopPreview()
         local wasEditing = not db.locked
         for key, value in pairs(defaults) do db[key] = value end
-        for key in pairs(groups) do db.groups[key] = { x = 0, y = 0 } end
+        for key in pairs(groupDefaults) do db.groups[key] = { x = 0, y = 0 } end
         for group, options in pairs(groupDefaults) do
             for key, value in pairs(options) do db.groupOptions[group][key] = value end
         end
         db.executeEnabled = true
+        ns.Shadowform.Refresh()
         db.appearance.style = "liquid"
         Appearance.Preset("Soul")
         Layout()

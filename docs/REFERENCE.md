@@ -20,13 +20,13 @@ The manifest restricts loading to Forever. Install only this repository's Priest
 
 ## Use
 
-Open **Esc → Edit Mode** to show PriestShieldTracker's two draggable groups. Click the element you want to edit to open its settings. Click the other element to switch options in the same menu. Drag a group to move it, or drag **Move entire display** to move both groups together.
+Open **Esc > Edit Mode** to show PriestShieldTracker's Shield Ready and absorb bars groups, plus the Shadowform reminder when Shadowform is learned. Click an element to edit its settings or drag it to move it. **Move entire display** moves both shield groups together; the reminder moves independently.
 
 The menu starts hidden and follows the selected group. Clicking outside both the element groups and the menu clears the selection and hides the menu, while leaving Edit Mode open. Clicking or dragging controls inside the menu keeps it open. The selected group is highlighted until you click elsewhere.
 
 Drag the **PriestShieldTracker** title bar to move the settings panel. It stays within the screen and remembers its position across reloads. Moving the menu does not move either display group.
 
-Both groups have independent **Enabled**, **Group size**, and **Text size** controls in their Edit Mode windows. The Shield Ready group also has **Icon size** and **Show crossed-out shield icon**. The absorb group has **Bar width** and **Bar height** controls. Turning **Enabled** off hides that group during play, while its labeled selection area remains available in Edit Mode so you can turn it back on. **Reset group** enables the selected group and restores its default sizes and position while keeping the icon visibility choice. **Save** finishes editing and closes Edit Mode.
+Each group has independent **Enabled**, **Group size**, **Text size**, and **Hide display text** controls in its Edit Mode window. The shield groups also have a **Keep numbers** sub-option. Shield Ready has **Icon size**, **Show icon**, **With cross / Without cross** radios, and **Invert countdown**. The absorb group has **Bar width**, **Bar height**, and **Scale absorb bar to maximum health**. Shadowform has **Icon size** and **Show icon**. Turning **Enabled** off hides that group during play, while its selection area remains available in Edit Mode. **Reset group** restores only the selected group, including its display choices and layout. **Reset appearance** changes only the bar style and palette. **Save** finishes editing and closes Edit Mode.
 
 Left-click the minimap shield to open settings; left-click again to close them. Right-click toggles Edit Mode.
 
@@ -52,17 +52,43 @@ Every login or reload starts locked; editing previews are never restored from a 
 
 ## What the display means
 
+### Animated bar styles (0.3.5)
+
+Choose **Liquid**, **Potion (Simple)**, or **Potion (Ornate)** from **Bar style** in `/pst settings`. Liquid uses an antialiased curved edge, swirling layers, and bright drifting sparkles. The Potion styles share a tilting waterline, bubbles below its surface, native absorb-fill anchoring, and rounded interior masks. Simple retains the clear glass chamber; Ornate adds original bronze rails, engraved leaf motifs, and violet-gem end caps. Movement transitions and absorb changes stir the liquid, and the motion settles while idle; previews stir it automatically. All support every palette and keep labels above the artwork. Earlier `vial` and `potion` selections retain the simple look; the ornate choice saves as `potion_ornate`. Classic and Smooth remain available.
+
+The fluid textures and simple chamber are original procedural artwork. The ornate frame uses original generated artwork in `assets/ornate-potion-shell.png`; no Lucid Vials graphics are included. To regenerate the media, install Pillow in a development environment and run `python scripts/build-fluid-media.py` and `python scripts/build-ornate-media.py`. Runtime and packaging use the checked-in TGA files and do not require Pillow. Liquid uses 128 padded atlas cells; Potion uses four motion levels of 128 cells each. Potion bodies and waterline masks anchor directly to the native fill texture. Animation does not allocate frames, read a protected health/absorb value, or measure the native fill texture.
+
+### Shadowform reminder (0.3.5)
+
+With the Shadowform talent selected, fighting an attackable NPC with a green difficulty level or higher shows **Not In Shadowform!** when the Shadowform buff is missing. The talent's learned spell identifies it when talent APIs are unavailable, including Forever's custom spell IDs. No stance bar or action-bar placement is required. Defaults are a static 24 px icon and 16 px localized text, with no background, border, or pulsing. Gray mobs, players, pets, friendly units, and enemies outside combat do not trigger it.
+
+The reminder checks your target, focus, visible nameplates, and boss units. After a qualifying fight is detected, switching targets or losing your target does not dismiss it. Entering Shadowform or leaving combat hides it immediately. Dropping Shadowform again during that fight brings it back.
+
+The active check uses the game's native current-form category, independently of any stance-bar entry, and checks player buffs by localized name and learned spell ID as fallbacks. A missing name match cannot override a positive ID match. `/pst shadowstatus` includes the active-state source and a readable native form category, or the word `protected` when that value cannot be read.
+
+With Shadowform learned, open Edit Mode and click **Shadowform reminder**. Adjust **Enabled**, **Group size**, **Text size**, and **Icon size**, or drag its handle to move it. **Reset group** restores only the reminder's default sizes, position, and enabled state. The group automatically hides when Shadowform is not learned, including after a respec, without changing your saved preference or layout. Learning Shadowform again restores those settings. A manually disabled group retains a selectable handle in Edit Mode while talented. Position, sizes, and enabled state save per character, and an existing layout is preserved when updating. The live reminder does not capture mouse clicks or alter the shield displays.
+
+Local in-game checks: preview the popup; fight a green-or-harder mob without Shadowform and enter Shadowform to clear it; leave combat without entering Shadowform to clear it; confirm a gray mob produces no reminder. Check the Enabled switch if you prefer to disable it.
+
+If no reminder appears, target the mob during combat and run `/pst shadowstatus`. It reports whether Shadowform was learned from the talent rank or spellbook, whether its player buff is active, which difficulty API the client exposes, and why the target is excluded. It never prints protected values. The reminder uses the native unit difficulty API on current Forever clients, with the older level-color helper retained only as a fallback.
+
 **Absorb** is the client's total remaining absorption, including other shields if present. It does not report damage already absorbed, nor isolate Power Word: Shield. The absorb bar disappears when total absorption reaches zero. The lower timer specifically follows Power Word: Shield and disappears when that aura breaks, expires, or is removed. Weakened Soul's countdown remains independent, so it can continue after your shield breaks. With no absorption or tracked auras, the display is hidden unless you are editing or previewing it.
 
 The white edge marks remaining absorption, not a prediction of the next hit. The thin lower strip tracks time separately from shield strength.
 
-Shield Ready's countdown is the remaining Weakened Soul duration, not a separate spell cooldown. The default compact row is 188 pixels wide, arranged countdown, right-aligned label, then the crossed-out Power Word: Shield icon to the right of the words. Its spacing expands with text and icon sizes, and collapses when the icon is hidden. All three move together. The row, including the icon and red X, disappears when that debuff ends.
+Shield Ready's countdown is the remaining Weakened Soul duration, not a separate spell cooldown. The normal order is countdown, Shield Ready text, then shield icon. **Invert countdown** moves the countdown after the text-and-icon block. Hiding the wording closes that gap. **Show icon** toggles the icon, and the radio choices select plain or crossed artwork. All parts move as one group. The row disappears when the debuff ends. Both the HUD and settings preview share the same layout. The settings row is centered horizontally for the chosen text/icon combination, including icon-only layouts. Its sample countdown loops from 15.0 to 0.0, holds zero for 0.8 seconds, and starts again; reopening it resets the sample. This preview never modifies the live native duration binding. Countdown width includes padding for wide decimal digits at the configured font size, using a static sample rather than reading or measuring the live native countdown; wrapping is disabled.
 
 Both countdowns use Blizzard's duration text bindings with a numeric formatter that rounds to the nearest 0.1 second and refreshes every 0.05 seconds. Whole seconds retain the decimal, such as `5.0`. Preview countdowns use the same one-decimal presentation.
 
 Absorption refreshes immediately on player absorb, aura, health, and maximum-health events, and independently every 0.1 seconds. This catches missed events and unit values that settle after the initial event. The numeric amount is passed directly from `UnitGetTotalAbsorbs("player")`; it is not estimated by subtracting damage.
 
-The bar learns its full reference from readable absorb increases, normally when shielding before combat. It retains that reference through damage. If the first observation happens during combat with no learned reference, the bar temporarily uses maximum health as its scale; the numeric absorb remains the game's reported value. Cast a fresh shield outside combat to learn a full reference. No shield formula or made-up fixed 15/30-second live timers are used.
+By default, the bar starts full for a fresh shield and keeps its starting absorb reference through damage. Readable absorb increases update this reference. An identified successful Power Word: Shield cast on yourself captures the new total, including an opaque native snapshot during combat. The cast target and spell must be readable; casts on others and failed casts do not reset the reference. Absorb events and a short cache-settling delay handle either spell/absorb event order. Restricted values remain in memory for native rendering and are never saved or compared in Lua.
+
+If reloading with restricted absorption and no saved reference, the first observed amount becomes the scale; it may be a partially consumed shield. A new identified self-shield refreshes it. When the game withholds the cast identity or recipient, the previous reference remains until a readable increase or an identified self-shield. The bar continues to show total absorption, including other shields. No estimated shield formula is used.
+
+Enable **Scale absorb bar to maximum health** in the **Absorb display** Edit Mode window to use maximum health as the full-bar scale. Turning it off restores the learned shield reference immediately. Both previews demonstrate the selected scaling. The numeric absorb always remains the game's reported amount.
+
+Each Edit Mode group has its own **Hide display text** choice with no hover tooltip. In the two shield groups, its indented **Keep numbers** option retains the relevant amount and countdowns; turn it off to hide those numbers too. Shadowform supports icon-only or text-only reminders. These controls leave native duration bindings intact and defer changes to inaccessible native regions. Previous global text and number preferences migrate once into both shield groups, preserving explicit group choices; the old global values are then removed. Party/raid frame countdowns keep their separate settings. The main settings sections use larger headings and dividers, and the Shield Ready preview includes the selected icon, cross, countdown order, and text visibility.
 
 ## Forever restrictions
 
