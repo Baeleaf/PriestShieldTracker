@@ -1,0 +1,61 @@
+name: Publish approved 0.3.5 release
+on:
+  push:
+    branches: [release-transfer/0.3.5]
+permissions:
+  contents: write
+concurrency:
+  group: approved-release-0.3.5
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_COMMIT: cdad0c13c73ba30c686d2b192fb4f1570d4a9fcf
+      BASE_COMMIT: 17e6f9ddf1c4ee04a8a6925d1a863e7fe9e40fd3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Import and verify the approved source commit
+        run: |
+          set -euo pipefail
+          bundle=PriestShieldTracker-0.3.5-source.bundle
+          echo "1eb5a8956fd08921320fa3b45cd3f0ee64fdcf6c423cf6bbedcf47cf49effea7  $bundle" | sha256sum --check
+          git bundle verify "$bundle"
+          git fetch "$PWD/$bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_COMMIT"
+          test "$(git rev-parse "$RELEASE_COMMIT^")" = "$BASE_COMMIT"
+          git switch --detach "$RELEASE_COMMIT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test and package the approved build
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements-dev.txt
+          python tests/check.py
+          python scripts/package.py --tag v0.3.5
+          python -c "from pathlib import Path; text=Path('CHANGELOG.md').read_text(); notes=text.split('\n## ',2)[1].split('\n',1)[1].strip(); Path('dist/release-notes.md').write_text(notes+'\n')"
+      - name: Push main and release tag
+        run: |
+          set -euo pipefail
+          existing=$(git ls-remote --tags origin refs/tags/v0.3.5 | cut -f1)
+          if [ -n "$existing" ]; then
+            test "$existing" = "$RELEASE_COMMIT"
+            git push origin "$RELEASE_COMMIT:refs/heads/main"
+          else
+            git -c tag.gpgSign=false tag v0.3.5 "$RELEASE_COMMIT"
+            git push --atomic origin "$RELEASE_COMMIT:refs/heads/main" refs/tags/v0.3.5
+          fi
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.3.5 >/dev/null 2>&1; then
+            gh release upload v0.3.5 dist/PriestShieldTracker-0.3.5.zip
+          else
+            gh release create v0.3.5 dist/PriestShieldTracker-0.3.5.zip --verify-tag --title 'PriestShieldTracker 0.3.5' --notes-file dist/release-notes.md
+          fi
