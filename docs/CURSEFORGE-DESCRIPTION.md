@@ -41,7 +41,7 @@ Choose **Classic**, **Smooth**, **Liquid**, **Potion (Simple)**, or **Potion (Or
 
 **Random** chooses a different palette on login/reload and every 15–30 minutes, waiting until combat and editing finish.
 
-**Left-click** the minimap shield to open or close settings. **Right-click** to open or close Edit Mode.
+**Left-click** the minimap shield to open or close settings. **Right-click** to open or close Edit Mode. **Middle-click** hides the button. To restore it, type `/pst settings` and enable **Show minimap button** at the top of the page. Hover over the button for its shortcuts.
 
 *Edited preview with sample values. Shows selected styles and palettes at normal speed, with menu interactions removed.*
 
