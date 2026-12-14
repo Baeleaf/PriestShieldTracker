@@ -420,12 +420,10 @@ local function BuildMinimapButton()
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:SetText("PriestShieldTracker")
         GameTooltip:AddLine(L["Left-click: Toggle settings"], 1, 1, 1)
-        GameTooltip:AddLine(L["Right-click: Toggle Edit Mode (Shield Ready)"], 1, 1, 1)
+        GameTooltip:AddLine(L["Right-click: Toggle Edit Mode"], 1, 1, 1)
         if category then
             GameTooltip:AddLine(L["Middle-click: Hide minimap button"], 1, 1, 1)
-            GameTooltip:AddLine(L["Restore with /pst settings"], 0.7, 0.7, 0.7)
         end
-        GameTooltip:AddLine(L["Drag to move around the minimap"], 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
