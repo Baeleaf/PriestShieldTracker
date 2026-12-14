@@ -45,7 +45,7 @@ In **Edit Mode**, each shield group has its own **Hide display text** and **Keep
 
 Fresh shields use a full absorb bar by default, then drain as absorption is consumed. Enable **Scale absorb bar to maximum health** in the **Absorb display** Edit Mode window for a health-based scale instead.
 
-**Left-click** the minimap shield to open or close settings. **Right-click** to open or close Edit Mode.
+**Left-click** the minimap shield to open or close settings. **Right-click** to open or close Edit Mode. **Middle-click** hides the button. To restore it, type `/pst settings` and enable **Show minimap button** at the top of the page. Hover over the button for its shortcuts.
 
 *Edited preview with sample values. Shows selected styles and palettes at normal speed, with menu interactions removed.*
 
