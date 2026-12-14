@@ -1021,6 +1021,62 @@ case("minimap restores saved position and repairs invalid angles", "PriestShield
 assert(PriestShieldTrackerDB.minimapAngle == 30)
 assert(math.abs(PriestShieldTrackerMinimapButton.points[1][5] - 39) < 0.001)
 ''')
+case("minimap visibility checkbox hides and restores the same launcher without changing its position", "", r'''
+local button = PriestShieldTrackerMinimapButton
+local angle = PriestShieldTrackerDB.minimapAngle
+assert(button:IsShown() and PriestShieldTrackerDB.minimapHidden == false)
+Command("settings")
+local p = PriestShieldTrackerOptions
+assert(p.showMinimap:GetChecked())
+p.showMinimap:SetChecked(false); p.showMinimap.scripts.OnClick(p.showMinimap)
+assert(not button:IsShown() and PriestShieldTrackerDB.minimapHidden)
+p.resetButton.scripts.OnClick()
+assert(not button:IsShown() and not p.showMinimap:GetChecked())
+p.showMinimap:SetChecked(true); p.showMinimap.scripts.OnClick(p.showMinimap)
+assert(button:IsShown() and not PriestShieldTrackerDB.minimapHidden)
+assert(PriestShieldTrackerDB.minimapAngle == angle)
+''')
+case("minimap middle click hides the launcher, dismisses the tooltip and synchronizes the settings", "", r'''
+local button = PriestShieldTrackerMinimapButton
+local lines = {}
+GameTooltip.AddLine = function(_, text) table.insert(lines, text) end
+button.scripts.OnEnter(button)
+assert(GameTooltip.shown and GameTooltip.owner == button)
+assert(lines[1] == "Left-click: Toggle settings")
+assert(lines[2] == "Right-click: Toggle Edit Mode (Shield Ready)")
+assert(lines[3] == "Middle-click: Hide minimap button")
+assert(lines[4] == "Restore with /pst settings")
+assert(lines[5] == "Drag to move around the minimap")
+assert(button.clickTypes[3] == "MiddleButtonUp")
+button.scripts.OnClick(button, "MiddleButton")
+assert(not GameTooltip.shown and not button:IsShown() and PriestShieldTrackerDB.minimapHidden)
+assert(not SettingsPanel:IsShown() and PriestShieldTrackerDB.locked)
+Command("settings")
+local p = PriestShieldTrackerOptions
+assert(not p.showMinimap:GetChecked())
+p.showMinimap:SetChecked(true); p.showMinimap.scripts.OnClick(p.showMinimap)
+button.scripts.OnMouseDown(); button.scripts.OnClick(button, "MiddleButton")
+assert(not p.showMinimap:GetChecked() and not button:IsShown())
+''')
+case("hidden minimap launcher stays hidden on login and can be restored through slash settings", "PriestShieldTrackerDB = { minimapHidden = true, minimapAngle = 30 }", r'''
+local button = PriestShieldTrackerMinimapButton
+assert(not button:IsShown() and PriestShieldTrackerDB.minimapAngle == 30)
+Command("settings")
+local p = PriestShieldTrackerOptions
+assert(not p.showMinimap:GetChecked())
+p.showMinimap:SetChecked(true); p.showMinimap.scripts.OnClick(p.showMinimap)
+assert(button:IsShown() and not PriestShieldTrackerDB.minimapHidden)
+assert(math.abs(button.points[1][5] - 39) < 0.001)
+''')
+case("middle-click minimap hiding does not touch restricted combat display regions", "", r'''
+local button = PriestShieldTrackerMinimapButton
+combat = true; Fire("PLAYER_REGEN_DISABLED")
+button.scripts.OnClick(button, "MiddleButton")
+assert(not button:IsShown() and PriestShieldTrackerDB.minimapHidden and BlockedWrites() == 0)
+combat = false; Fire("PLAYER_REGEN_ENABLED")
+Command("settings")
+assert(not PriestShieldTrackerOptions.showMinimap:GetChecked())
+''')
 case("icon visibility belongs to its Edit Mode group and group reset restores it", "EnableNativeEditMode()", r'''
 Command("settings"); assert(PriestShieldTrackerOptions.showIcon == nil)
 PriestShieldTrackerOptions.editButton.scripts.OnClick()
