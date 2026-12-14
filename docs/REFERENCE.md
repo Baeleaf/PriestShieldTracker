@@ -28,7 +28,7 @@ Drag the **PriestShieldTracker** title bar to move the settings panel. It stays 
 
 Each group has independent **Enabled**, **Group size**, **Text size**, and **Hide display text** controls in its Edit Mode window. The shield groups also have a **Keep numbers** sub-option. Shield Ready has **Icon size**, **Show icon**, **With cross / Without cross** radios, and **Invert countdown**. The absorb group has **Bar width**, **Bar height**, and **Scale absorb bar to maximum health**. Shadowform has **Icon size** and **Show icon**. Turning **Enabled** off hides that group during play, while its selection area remains available in Edit Mode. **Reset group** restores only the selected group, including its display choices and layout. **Reset appearance** changes only the bar style and palette. **Save** finishes editing and closes Edit Mode.
 
-Left-click the minimap shield to open settings; left-click again to close them. Right-click toggles Edit Mode.
+Left-click the minimap shield to open settings; left-click again to close them. Right-click toggles Edit Mode. Middle-click hides the button. To restore it, type `/pst settings` and enable **Show minimap button** at the top of the page. The visibility and drag position are saved per character. Hover over the button for its shortcuts.
 
 ![PriestShieldTracker Edit Mode showing movable priest shield groups and text, icon, and group size settings](images/priestshieldtracker-edit-mode.png)
 
