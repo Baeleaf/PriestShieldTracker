@@ -434,6 +434,7 @@ function A.Apply()
         else A.pending = true end
     end
     for _, status in ipairs(A.bars) do A.StyleBar(status) end
+    ns.ShieldGauge.ApplyColors()
 end
 
 function A.RotateIfDue()

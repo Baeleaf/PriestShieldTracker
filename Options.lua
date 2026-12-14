@@ -2,9 +2,10 @@
 local addonName, ns = ...
 local L = ns.L
 local A = ns.Appearance
+local Gauge = ns.ShieldGauge
 local O = {}
 ns.Options = O
-local db, callbacks, panel, canvas, category, picker, pickerSession
+local db, callbacks, panel, canvas, category, picker, pickerSession, minimapButton
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local colorGroups = { bar = { "absorb", "duration" }, text = { "labels", "numbers", "ready", "cross" } }
 local styles = { { "classic", "Classic" }, { "smooth", "Smooth" }, { "liquid", "Liquid" }, { "potion", "Potion (Simple)" }, { "potion_ornate", "Potion (Ornate)" } }
@@ -105,13 +106,16 @@ function O.Refresh()
     if not panel then return end
     panel.palette:SetDefaultText(L["Choose a palette"])
     panel.style:GenerateMenu(); panel.palette:GenerateMenu()
+    panel.shieldDisplay:GenerateMenu()
     panel.barColor.swatch:SetColorTexture(A.Color("absorb"))
     panel.textColor.swatch:SetColorTexture(A.Color("numbers"))
     panel.groupFrames:SetChecked(db.groupFrames.enabled)
     panel.executeEnabled:SetChecked(db.executeEnabled)
+    local gaugeStyle = Gauge.IsGauge(db.appearance.shieldDisplay)
     local ready = db.groupOptions.weakenedSoul
-    local sampleScale = math.min(1, 376 / A.ReadyGeometry(ready, 1).width)
+    local sampleScale = math.min(1, (gaugeStyle and 248 or 376) / A.ReadyGeometry(ready, 1).width)
     local sampleRight = A.ReadyGeometry(ready, sampleScale).contentWidth / 2
+    if gaugeStyle then sampleRight = sampleRight + 65 end
     for _, entry in ipairs({ {panel.sampleReadyLabel, "label"}, {panel.sampleReadyNumber, "number"}, {panel.sampleReadyIcon, "icon"} }) do
         A.PlaceReadyPart(entry[1], entry[2], ready, panel.sample, "TOP", sampleRight, -40, sampleScale)
     end
@@ -122,12 +126,14 @@ function O.Refresh()
     panel.sampleReadyCross:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", ready.iconSize * 1.1 * sampleScale, "OUTLINE")
     panel.sampleReadyLabel:SetShown(ready.enabled); panel.sampleReadyNumber:SetShown(ready.enabled)
     A.UpdateTextVisibility()
+    panel.layoutAbsorbPreview(gaugeStyle)
     panel.groupOthers:SetChecked(ns.Native.ShowsOthers())
     panel.groupCorner:SetDefaultText(L[({ tl = "Top left", tr = "Top right", bl = "Bottom left", br = "Bottom right", c = "Center" })[db.groupFrames.corner]])
     panel.groupSize:SetDefaultText(string.format(L["%d px"], db.groupFrames.size))
     panel.groupTime:SetDefaultText(L[({ seconds = "Seconds (5s)", number = "Number (5)", icon = "Icon only" })[db.groupFrames.timeFormat]])
     panel.groupSoon:SetDefaultText(db.groupFrames.soonReady == 0 and L["Off"] or string.format(L[db.groupFrames.soonReady == 1 and "%d second" or "%d seconds"], db.groupFrames.soonReady))
     for _, widget in ipairs(panel.widgets) do widget:SetEnabled(not InCombatLockdown()) end
+    panel.style:SetEnabled(not InCombatLockdown() and not gaugeStyle)
     panel.groupOthers:SetEnabled(not InCombatLockdown() and ns.Native.strategy ~= "all")
     panel.groupFrameNote:SetText(L[ns.Native.strategy == "all"
         and "Weakened Soul from every priest can be shown accurately."
@@ -145,6 +151,28 @@ local function EditLayout(toggle)
     if toggle then callbacks.toggleEdit() else callbacks.edit() end
 end
 
+local function Check(caption, x, y, action, description, hitWidth)
+    local check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    check:SetSize(26, 26); check:SetPoint("TOPLEFT", x, y)
+    check:SetHitRectInsets(0, -(ns.IsEnglish and (hitWidth or 200) or 374), 0, 0)
+    local captionText = Label(check, caption, 12, 30, -6)
+    if not ns.IsEnglish then captionText:SetWidth(360); captionText:SetJustifyH("LEFT") end
+    panel.widgets[#panel.widgets + 1] = check
+    check:SetScript("OnClick", function(self)
+        if not CanChange() then return end
+        action(self:GetChecked() and true or false)
+        O.Refresh()
+    end)
+    O.Tooltip(check, caption, description)
+    return check
+end
+
+local function SetMinimapButtonShown(shown)
+    db.showMinimapButton = shown
+    if minimapButton then minimapButton:SetShown(shown) end
+    if panel then panel.showMinimapButton:SetChecked(shown) end
+end
+
 local function BuildPage()
     local translatedOffset = ns.IsEnglish and 0 or 34
     canvas = CreateFrame("Frame", nil, UIParent)
@@ -153,15 +181,17 @@ local function BuildPage()
     scroll:SetPoint("TOPLEFT", 0, -4)
     scroll:SetPoint("BOTTOMRIGHT", -28, ns.IsEnglish and 30 or 64)
     panel = CreateFrame("Frame", "PriestShieldTrackerOptions", scroll)
-    panel:SetSize(560, 1056 + translatedOffset)
+    panel:SetSize(560, 1100 + translatedOffset)
     scroll:SetScrollChild(panel)
     panel.widgets = {}
     Label(panel, "PriestShieldTracker", 22, 20, -16)
     local intro = Label(panel, "Choose your look here. Move and resize the display in Edit Mode.", 12, 20, -49)
     intro:SetWidth(400); intro:SetJustifyH("LEFT")
+    panel.showMinimapButton = Check("Show minimap button", 16, -80, SetMinimapButtonShown,
+        "Use the minimap button to open settings or Edit Mode.")
     local sample = CreateFrame("Frame", nil, panel)
     panel.sample = sample
-    sample:SetPoint("TOPLEFT", 20, -82); sample:SetSize(400, 126)
+    sample:SetPoint("TOPLEFT", 20, -112); sample:SetSize(400, 126)
     local backdrop = sample:CreateTexture(nil, "BACKGROUND")
     backdrop:SetAllPoints(); backdrop:SetColorTexture(0.025, 0.02, 0.04, 0.9)
     Label(sample, "Preview", 11, 12, -8)
@@ -180,6 +210,8 @@ local function BuildPage()
     A.Attach(meter, "absorb"); A.Layout(meter, 376, 22)
     meter.fluidDemo = true
     panel.previewAbsorb = meter
+    local sampleGauge = Gauge.Create(sample)
+    sampleGauge.root:SetPoint("TOPLEFT", sample, "TOPLEFT", 17, -24)
     local textLayer = CreateFrame("Frame", nil, meter)
     textLayer:SetAllPoints(); textLayer:SetFrameLevel(meter:GetFrameLevel() + 3)
     meter.absorbLabel = Label(textLayer, "Absorb", 12, 6, -4, "labels")
@@ -188,7 +220,7 @@ local function BuildPage()
     duration:SetSize(376, 3); duration:SetPoint("TOPLEFT", 12, -94)
     duration:SetStatusBarTexture(WHITE); duration:SetMinMaxValues(0, 30); duration:SetValue(22)
     A.Attach(duration, "duration")
-    Label(sample, "Shield expires in", 11, 12, -102, "labels")
+    local durationLabel = Label(sample, "Shield expires in", 11, 12, -102, "labels")
     Label(sample, "22.0", 11, 347, -102, "numbers")
     local sampleStarted, sampleElapsed = GetTime(), 0
     local function UpdateSample(_, delta)
@@ -200,49 +232,53 @@ local function BuildPage()
         local remaining = math.max(0, 15 - (GetTime() - sampleStarted) % 15.8)
         panel.sampleReadyNumber:SetFormattedText("%.1f", remaining)
         local value = 1400 - math.floor((GetTime() % 12) / 2) * 180
-        meter:SetMinMaxValues(0, db.groupOptions.shield.healthScale and 3000 or 1400)
-        A.SetValue(meter, value); amount:SetFormattedText("%.0f", value)
+        local maximum = db.groupOptions.shield.healthScale and 3000 or 1400
+        if Gauge.IsGauge(db.appearance.shieldDisplay) then
+            Gauge.SetValue(sampleGauge, maximum, value)
+        else
+            meter:SetMinMaxValues(0, maximum)
+            A.SetValue(meter, value); amount:SetFormattedText("%.0f", value)
+        end
+    end
+    panel.layoutAbsorbPreview = function(gaugeStyle)
+        local x = gaugeStyle and 140 or 12
+        duration:ClearAllPoints(); duration:SetPoint("TOPLEFT", sample, "TOPLEFT", x, -94)
+        duration:SetWidth(388 - x)
+        durationLabel:ClearAllPoints(); durationLabel:SetPoint("TOPLEFT", sample, "TOPLEFT", x, -102)
+        meter:SetShown(not gaugeStyle)
+        sampleGauge.root:SetShown(gaugeStyle)
+        if gaugeStyle then Gauge.Layout(sampleGauge, db.appearance.shieldDisplay, 94, 11) end
+        UpdateSample()
     end
     UpdateSample()
     sample:SetScript("OnUpdate", UpdateSample)
     sample:SetScript("OnShow", function() sampleStarted, sampleElapsed = GetTime(), 0; UpdateSample() end)
     local appearanceRule = panel:CreateTexture(nil, "ARTWORK")
-    appearanceRule:SetPoint("TOPLEFT", 20, -220); appearanceRule:SetSize(400, 1)
+    appearanceRule:SetPoint("TOPLEFT", 20, -250); appearanceRule:SetSize(400, 1)
     appearanceRule:SetColorTexture(0.5, 0.4, 0.7, 0.55)
-    Label(panel, "Appearance", 18, 20, -236)
-    panel.style = Dropdown("Bar style", -268, styles, function() return db.appearance.style end,
+    Label(panel, "Appearance", 18, 20, -266)
+    panel.shieldDisplay = Dropdown("Shield display", -294, Gauge.choices, function() return db.appearance.shieldDisplay end,
+        callbacks.shieldDisplay,
+        "Choose a bar or a gauge for your remaining absorption. Use Edit Mode to move and resize the gauge.")
+    panel.style = Dropdown("Bar style", -332, styles, function() return db.appearance.style end,
         function(value) db.appearance.style = value; A.Apply() end,
         "Choose a bar style. The preview shows your choice.")
     local palettes = {}
     for _, name in ipairs(A.presetNames) do palettes[#palettes + 1] = { name, name } end
     palettes[#palettes + 1] = { "Random", "Random" }
-    panel.palette = Dropdown("Color palette", -312, palettes, function() return db.appearance.preset end,
+    panel.palette = Dropdown("Color palette", -370, palettes, function() return db.appearance.preset end,
         function(value) A.Preset(value) end,
         "Choose matching bar and text colors. You can adjust them with Bar color and Text color.")
-    Label(panel, "Custom colors", 13, 20, -363)
-    panel.barColor = Button("Bar color", 200, -356, 105, function() ChooseColor("bar") end)
-    panel.textColor = Button("Text color", 315, -356, 105, function() ChooseColor("text") end)
+    Label(panel, "Custom colors", 13, 20, -415)
+    panel.barColor = Button("Bar color", 200, -408, 105, function() ChooseColor("bar") end)
+    panel.textColor = Button("Text color", 315, -408, 105, function() ChooseColor("text") end)
     O.Tooltip(panel.barColor, "Bar color", "Change the fill color of both your absorb bar and shield expiration bar.")
     O.Tooltip(panel.textColor, "Text color", "Change the labels, numbers, Shield Ready text, and crossed-out shield mark together.")
     for _, button in ipairs({ panel.barColor, panel.textColor }) do
         button.swatch = button:CreateTexture(nil, "OVERLAY")
         button.swatch:SetSize(12, 12); button.swatch:SetPoint("LEFT", 5, 0)
     end
-    local function Check(caption, x, y, action, description, hitWidth)
-        local check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-        check:SetSize(26, 26); check:SetPoint("TOPLEFT", x, y)
-        check:SetHitRectInsets(0, -(ns.IsEnglish and (hitWidth or 200) or 374), 0, 0)
-        local captionText = Label(check, caption, 12, 30, -6)
-        if not ns.IsEnglish then captionText:SetWidth(360); captionText:SetJustifyH("LEFT") end
-        panel.widgets[#panel.widgets + 1] = check
-        check:SetScript("OnClick", function(self)
-            if not CanChange() then return end
-            action(self:GetChecked() and true or false); ns.GroupFrames.Configure(); callbacks.layout(); O.Refresh()
-        end)
-        O.Tooltip(check, caption, description)
-        return check
-    end
-    local contentOffset = translatedOffset + 116
+    local contentOffset = translatedOffset + 160
     local function Section(caption, y)
         local rule = panel:CreateTexture(nil, "ARTWORK")
         rule:SetPoint("TOPLEFT", 20, y + 16); rule:SetSize(400, 1)
@@ -251,10 +287,20 @@ local function BuildPage()
         panel.sections = panel.sections or {}
         panel.sections[caption] = { heading = heading, divider = rule }
     end
-    Section("Party and raid frames", -438)
-    panel.groupFrames = Check("Show Weakened Soul icons", 16, -470, function(value) db.groupFrames.enabled = value end,
+    Section("Party and raid frames", -482)
+    local function UpdateGroupFrameSettings()
+        ns.GroupFrames.Configure()
+        callbacks.layout()
+    end
+    panel.groupFrames = Check("Show Weakened Soul icons", 16, -514, function(value)
+        db.groupFrames.enabled = value
+        UpdateGroupFrameSettings()
+    end,
         "Show Weakened Soul on Blizzard party and raid frames after you shield someone. The countdown shows when they can receive another shield.")
-    panel.groupOthers = Check("Include other priests", ns.IsEnglish and 260 or 16, -354 - contentOffset, function(value) db.groupFrames.showOthers = value end,
+    panel.groupOthers = Check("Include other priests", ns.IsEnglish and 260 or 16, -354 - contentOffset, function(value)
+        db.groupFrames.showOthers = value
+        UpdateGroupFrameSettings()
+    end,
         function()
             if ns.Native.strategy == "all" then
                 return "Weakened Soul from every priest is already included accurately. Yours have a red border; other priests' have a purple border."
@@ -304,21 +350,21 @@ local function BuildPage()
         if sampleElapsed < 0.1 then return end
         sampleElapsed = 0; panel.updateRaidPreview()
     end)
-    Section("Shadow Word: Death", -852 - translatedOffset)
+    Section("Shadow Word: Death", -896 - translatedOffset)
     panel.executeEnabled = Check("Enabled", 20, -768 - contentOffset, function(value)
         db.executeEnabled = value
-        callbacks.layout(); O.Refresh()
+        callbacks.layout()
     end, "Show the Shadow Word: Death glow on action buttons and cooldown manager icons.", 100)
     panel.executeNote = Label(panel, "Ignores resistances, absorbs, and damage reduction.", 11, 20, -804 - contentOffset)
     panel.executeNote:SetWidth(400); panel.executeNote:SetJustifyH("LEFT")
     panel.editButton = Button("Edit layout", 20, -852 - contentOffset, 190, EditLayout)
     panel.resetButton = Button("Reset appearance", 230, -852 - contentOffset, 190, function()
-        O.ClosePicker(); db.appearance.style = "liquid"
+        O.ClosePicker(); db.appearance.style, db.appearance.shieldDisplay = "liquid", "bar"
         A.Preset("Soul")
         callbacks.layout(); O.Refresh()
     end)
     O.Tooltip(panel.editButton, "Edit layout", "Move and resize each personal display group. Click a group to turn it on or off with its Enabled checkbox.")
-    O.Tooltip(panel.resetButton, "Reset appearance", "Restore Liquid bars and the Soul palette. Edit Mode settings stay as they are.")
+    O.Tooltip(panel.resetButton, "Reset appearance", "Restore the Liquid bar display and the Soul palette. Edit Mode settings stay as they are.")
     panel.hint = Label(panel, "", 11, 20, -894 - contentOffset)
     -- Keep the version visible at the bottom of the pane while content scrolls.
     local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(addonName, "Version")
@@ -367,12 +413,19 @@ local function BuildMinimapButton()
     local button = CreateFrame("Button", "PriestShieldTrackerMinimapButton", Minimap)
     button:SetSize(32, 32); button:SetFrameStrata("MEDIUM")
     button:SetFrameLevel(Minimap:GetFrameLevel() + 5)
-    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    minimapButton = button
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
     button:RegisterForDrag("LeftButton")
     local icon = button:CreateTexture(nil, "BACKGROUND")
-    icon:SetSize(22, 22); icon:SetPoint("CENTER")
+    icon:SetSize(18, 18)
+    -- The ring texture opening is offset from the button center.
+    icon:SetPoint("CENTER", button, "TOPLEFT", 17, -16.5)
     icon:SetTexture("Interface\\Icons\\Spell_Holy_PowerWordShield")
     icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local mask = button:CreateMaskTexture()
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(icon)
+    icon:AddMaskTexture(mask)
     local border = button:CreateTexture(nil, "OVERLAY")
     border:SetSize(54, 54); border:SetPoint("TOPLEFT")
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
@@ -398,14 +451,20 @@ local function BuildMinimapButton()
     button:SetScript("OnDragStop", function() Drag(); button:SetScript("OnUpdate", nil) end)
     button:SetScript("OnClick", function(_, mouseButton)
         if button.dragged then button.dragged = false; return end
-        if mouseButton == "RightButton" then EditLayout(true)
-        elseif mouseButton == "LeftButton" then O.Toggle() end
+        if mouseButton == "RightButton" then
+            EditLayout(true)
+        elseif mouseButton == "LeftButton" then
+            O.Toggle()
+        elseif mouseButton == "MiddleButton" then
+            GameTooltip:Hide()
+            SetMinimapButtonShown(false)
+        end
     end)
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:SetText("PriestShieldTracker")
         GameTooltip:AddLine(L["Left-click: Toggle settings"], 1, 1, 1)
-        GameTooltip:AddLine(L["Right-click: Toggle Edit Mode (Shield Ready)"], 1, 1, 1)
-        GameTooltip:AddLine(L["Drag to move around the minimap"], 0.7, 0.7, 0.7)
+        GameTooltip:AddLine(L["Right-click: Toggle Edit Mode"], 1, 1, 1)
+        GameTooltip:AddLine(L["Middle-click: Hide minimap button"], 1, 1, 1)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -423,4 +482,5 @@ function O.Initialize(savedDB, actions)
         O.Refresh()
     end
     BuildMinimapButton()
+    SetMinimapButtonShown(db.showMinimapButton ~= false)
 end

@@ -12,6 +12,7 @@ LOCALIZATION = (ROOT / "Localization.lua").read_text(encoding="utf-8")
 SOURCE = (ROOT / "PriestShieldTracker.lua").read_text(encoding="utf-8")
 COMPATIBILITY = (ROOT / "Compatibility.lua").read_text(encoding="utf-8")
 APPEARANCE = (ROOT / "Appearance.lua").read_text(encoding="utf-8")
+SHIELD_GAUGE = (ROOT / "ShieldGauge.lua").read_text(encoding="utf-8")
 OPTIONS = (ROOT / "Options.lua").read_text(encoding="utf-8")
 ACCESS = (ROOT / "Access.lua").read_text(encoding="utf-8")
 GROUP_NATIVE = (ROOT / "GroupAuraNative.lua").read_text(encoding="utf-8")
@@ -408,6 +409,7 @@ def new(setup=""):
     lua.execute(ACCESS, "PriestShieldTracker", namespace)
     lua.execute(COMPATIBILITY, "PriestShieldTracker", namespace)
     lua.execute(APPEARANCE, "PriestShieldTracker", namespace)
+    lua.execute(SHIELD_GAUGE, "PriestShieldTracker", namespace)
     lua.globals().appearanceModule = namespace.Appearance
     lua.execute(GROUP_NATIVE, "PriestShieldTracker", namespace)
     lua.execute(GROUP_FRAMES, "PriestShieldTracker", namespace)
@@ -465,6 +467,89 @@ absorb = 0; Fire("UNIT_ABSORB_AMOUNT_CHANGED")
 assert(bar.value == 0 and bar.maximum == 1100)
 absorb = 800; Fire("UNIT_ABSORB_AMOUNT_CHANGED")
 assert(bar.maximum == 800)
+''')
+GAUGE_SETUP = r'''
+function FindGauge(parent, live)
+    for _, meter in ipairs(frames) do
+        if meter.kind == "StatusBar" and meter.orientation == "VERTICAL" then
+            local content = meter.parent
+            local root, gate = content, nil
+            if live and content.parent.kind == "StatusBar" then gate = content.parent; root = gate.parent end
+            if (not live or gate) and root.parent == parent then
+                local amount, fill, clip
+                for _, widget in ipairs(frames) do
+                    if widget.kind == "FontString" and widget.parent and widget.parent.parent == content
+                        and widget.text ~= "Absorb" then amount = widget end
+                    if widget.parent == meter and widget.clipsChildren then clip = widget end
+                end
+                for _, widget in ipairs(frames) do
+                    if widget.kind == "Texture" and widget.parent.parent == clip then fill = widget end
+                end
+                return root, meter, gate, amount, fill, clip
+            end
+        end
+    end
+end
+function LiveGauge() return FindGauge(bar.parent.parent.parent, true) end
+'''
+case("gauge switches through all shapes and previews the selected style without replacing the saved bar style", GAUGE_SETUP, r'''
+local root, meter, gate, amount, fill = LiveGauge()
+assert(not root:IsShown() and PriestShieldTrackerDB.appearance.shieldDisplay == "bar")
+Command("settings")
+local options = PriestShieldTrackerOptions
+options.style:Choose("Potion (Simple)")
+options.shieldDisplay:Choose("Split Arcs"); assert(root:IsShown() and fill.asset:match("Arcs$"))
+local sampleRoot, sampleMeter, _, sampleAmount, sampleFill = FindGauge(options.sample)
+assert(sampleRoot:IsVisible() and sampleFill.asset:match("Arcs$") and sampleMeter.maximum == 1400)
+assert(sampleAmount.formattedValue == sampleMeter.value and not options.style.enabled)
+options.shieldDisplay:Choose("Halo"); assert(fill.asset:match("Halo$") and sampleFill.asset:match("Halo$"))
+Command("test")
+local previewRoot, previewMeter, _, _, previewFill = FindGauge(sample)
+assert(previewRoot:IsVisible() and not sample.absorb:IsVisible() and not root:IsVisible())
+Command("gauge crescent")
+assert(previewFill.asset:match("Crescent$") and fill.asset:match("Crescent$"))
+Tick(5); assert(previewMeter.value == 810 and previewMeter.maximum == 1100)
+Command("gauge bar"); assert(sample.absorb:IsVisible() and not previewRoot:IsShown())
+assert(PriestShieldTrackerDB.appearance.style == "potion" and options.style.enabled)
+''')
+case("gauge uses the same opaque absorb reference and zero gate as the bar in combat", GAUGE_SETUP + r'''
+PriestShieldTrackerDB = { appearance = { shieldDisplay = "halo" } }
+absorb = secret; combat = true
+''', r'''
+local root, meter, gate, amount, fill, clip = LiveGauge()
+assert(root:IsShown() and root.width == 200 and fill.asset:match("Halo$"))
+assert(clip.points[1][2] == meter:GetStatusBarTexture() and clip.points[1][3] == "TOPLEFT")
+assert(rawequal(meter.maximum, secret) and rawequal(meter.value, secret))
+assert(rawequal(amount.formattedValue, secret) and rawequal(gate.value, secret))
+assert(fill:IsRendered() and not bar:IsRendered())
+absorb = secretZero; Fire("UNIT_ABSORB_AMOUNT_CHANGED", "player")
+assert(not fill:IsRendered() and not amount:IsRendered() and rawequal(gate.value, secretZero))
+assert(PriestShieldTrackerDB.reference == nil and BlockedWrites() == 0)
+combat = false; absorb = 500; Fire("PLAYER_REGEN_ENABLED")
+PriestShieldTrackerDB.groupOptions.shield.healthScale = true
+healthMaximum = 2400; Fire("UNIT_MAXHEALTH", "player")
+assert(meter.maximum == 2400 and amount.text == "500" and fill:IsRendered())
+''')
+case("gauge edit position saves independently and the shield slot stays native", GAUGE_SETUP + r'''
+PriestShieldTrackerDB = { appearance = { shieldDisplay = "arcs" },
+    groups = { shield = { x = 37, y = -10 } }, groupOptions = { shield = { gaugeSize = 230 } } }
+''', r'''
+local root = LiveGauge()
+local shield = Find("AuraContainer").slots.shield.button
+assert(root.width == 230 and shield.durationBar.parent == shield and shield.durationText.parent == shield)
+assert(shield.durationBar.points[1][4] == 0 and shield.durationBar.points[1][5] == 45)
+Command("edit")
+local handle
+for _, f in ipairs(frames) do if f.groupKey == "shield" then handle = f end end
+cursorX, cursorY = 20, 60; handle.scripts.OnDragStart(handle)
+cursorX, cursorY = 30, 40; handle.scripts.OnUpdate(); handle.scripts.OnDragStop(handle)
+assert(PriestShieldTrackerDB.groups.gauge.x == 10 and PriestShieldTrackerDB.groups.gauge.y == -20)
+assert(PriestShieldTrackerDB.groups.shield.x == 37 and PriestShieldTrackerDB.groups.shield.y == -10)
+local controls = PriestShieldTrackerEditSettings.controls
+assert(controls.gaugeSize:IsShown() and not controls.width:IsShown())
+controls.gaugeSize:SetValue(255); assert(root.width == 255)
+Command("gauge bar")
+assert(bar.points[1][4] == 37 and bar.points[1][5] == -37 and controls.width:IsShown())
 ''')
 case("secret combat values remain native and unsaved", "", r'''
 absorb = 1100; Fire("UNIT_ABSORB_AMOUNT_CHANGED")
@@ -1006,6 +1091,45 @@ assert(not SettingsPanel:IsVisible() and not EditModeManagerFrame:IsShown() and 
 combat = false; absorb = 0; Fire("PLAYER_REGEN_ENABLED")
 assert(PriestShieldTrackerOptions.style.enabled and PriestShieldTrackerOptions.textColor.enabled)
 ''')
+case("minimap icon fits the ring and uses a round mask", "", r'''
+local button = PriestShieldTrackerMinimapButton
+local icon, mask
+for _, region in ipairs(frames) do
+    if region.parent == button then
+        if region.asset == "Interface\\Icons\\Spell_Holy_PowerWordShield" then icon = region end
+        if region.asset == "Interface\\CharacterFrame\\TempPortraitAlphaMask" then mask = region end
+    end
+end
+assert(icon and icon.width == 18 and icon.height == 18)
+assert(mask and mask.allPoints == icon and icon.masks[mask])
+''')
+
+case("minimap tooltip and click actions match the visibility setting", "", r'''
+local button = PriestShieldTrackerMinimapButton
+local check = PriestShieldTrackerOptions.showMinimapButton
+assert(button:IsShown() and check:GetChecked() and button.clickTypes[3] == "MiddleButtonUp")
+local lines = {}
+GameTooltip.AddLine = function(_, text) table.insert(lines, text) end
+button.scripts.OnEnter(button)
+assert(GameTooltip.shown and GameTooltip.title == "PriestShieldTracker")
+assert(#lines == 3 and lines[1] == "Left-click: Toggle settings")
+assert(lines[2] == "Right-click: Toggle Edit Mode" and lines[3] == "Middle-click: Hide minimap button")
+
+button.scripts.OnClick(button, "MiddleButton")
+assert(not button:IsShown() and not GameTooltip.shown and not check:GetChecked())
+assert(PriestShieldTrackerDB.showMinimapButton == false)
+Command("settings")
+check:SetChecked(true); check.scripts.OnClick(check)
+assert(button:IsShown() and PriestShieldTrackerDB.showMinimapButton == true)
+check:SetChecked(false); check.scripts.OnClick(check)
+assert(not button:IsShown() and PriestShieldTrackerDB.showMinimapButton == false)
+''')
+
+case("minimap stays hidden on reload with a saved setting", "PriestShieldTrackerDB = { showMinimapButton = false }", r'''
+assert(not PriestShieldTrackerMinimapButton:IsShown())
+assert(not PriestShieldTrackerOptions.showMinimapButton:GetChecked())
+''')
+
 case("minimap dragging saves angle without opening a menu", "", r'''
 local button = PriestShieldTrackerMinimapButton
 local before = PriestShieldTrackerDB.minimapAngle
@@ -1585,7 +1709,7 @@ for locale, dictionary in pairs(localization.dictionaries) do
         assert(Tokens(key) == Tokens(value), locale .. ": " .. key)
         if value:find("??", 1, true) then error("Possible text encoding damage in translation: " .. locale .. ": " .. key) end
     end
-    assert(keys == 155)
+    assert(keys == 157)
 end
 assert(count == 9)
 assert(localization.dictionaries.zhCN["Save"] ~= "Save")

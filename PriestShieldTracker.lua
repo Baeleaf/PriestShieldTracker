@@ -1,6 +1,7 @@
 local addonName, ns = ...
 local L = ns.L
 local Appearance = ns.Appearance
+local Gauge = ns.ShieldGauge
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 local SHIELD_IDS = {
@@ -11,7 +12,7 @@ local SHIELD_IDS = {
 local defaults = { x = 0, y = -145, width = 260, barHeight = 19, scale = 1, locked = true }
 local groupDefaults = {
     weakenedSoul = { enabled = true, scale = 1, fontSize = 16, iconSize = 20, showIcon = true, crossIcon = true, invertCountdown = false, hideText = false, keepNumbers = true },
-    shield = { enabled = true, scale = 1, fontSize = 12, hideText = false, keepNumbers = true, healthScale = false },
+    shield = { enabled = true, scale = 1, fontSize = 12, hideText = false, keepNumbers = true, healthScale = false, gaugeSize = 200 },
     shadowform = ns.Shadowform.defaults,
 }
 local db, hud, bar, amountText, container, preview, liveRoot, auraRoot
@@ -23,6 +24,7 @@ local shieldButton, absorbLabel
 local nativeParts, handles = {}, {}
 local StopPreview, StartPreview
 local absorbGate, absorbClip, timerFormatter
+local liveGauge
 local textRegions = {}
 local nativeReadyCross, settingsPanel, selectedGroup = nil, nil, "weakenedSoul"
 local focusedGroup
@@ -56,6 +58,35 @@ local groups = {
     shield = { title = "Shield bars, text and countdown", y = -27, height = 47 },
     shadowform = { title = "Shadowform reminder", independent = true },
 }
+local groupPositions = { "weakenedSoul", "shield", "gauge", "shadowform" }
+
+local function PositionKey(group)
+    if group == "shield" and Gauge.IsGauge(db.appearance.shieldDisplay) then return "gauge" end
+    return group
+end
+
+local function GaugeGeometry()
+    local settings, offset = db.groupOptions.shield, db.groups.gauge
+    return settings.gaugeSize * settings.scale, offset.x, 165 + offset.y
+end
+
+local function LayoutGauge()
+    local settings = db.groupOptions.shield
+    local style = db.appearance.shieldDisplay
+    local active = Gauge.IsGauge(style)
+    absorbGate:SetShown(settings.enabled and not active)
+    liveGauge.root:SetShown(settings.enabled and active)
+    if not active then return end
+    local size, x, y = GaugeGeometry()
+    local fontSize = FontSize(12, "shield", "number")
+    local function Place(gauge)
+        gauge.root:ClearAllPoints()
+        gauge.root:SetPoint("CENTER", hud, "CENTER", x, y)
+        Gauge.Layout(gauge, style, size, fontSize)
+    end
+    Place(liveGauge)
+    if preview then Place(preview.gauge) end
+end
 
 local function PlacePart(region, key, relativeBar, relativeLabel)
     if not region then return end
@@ -67,6 +98,20 @@ local function PlacePart(region, key, relativeBar, relativeLabel)
     if group == "weakenedSoul" then
         local role = key == "weakenedTime" and "number" or (key == "weakenedIcon" and "icon" or "label")
         Appearance.PlaceReadyPart(region, role, options, hud, "TOPRIGHT", offset.x, offset.y - 13 * options.scale)
+        return
+    end
+    if Gauge.IsGauge(db.appearance.shieldDisplay) and (key == "duration" or key == "shieldLabel" or key == "shieldTime") then
+        local size, x, y = GaugeGeometry()
+        local width = math.max(size, 195 * options.scale)
+        y = y - size / 2 - 5 * options.scale
+        region:ClearAllPoints()
+        if key == "duration" then
+            region:SetPoint("TOP", hud, "CENTER", x, y)
+            region:SetSize(width, spec.height * options.scale)
+        else
+            local side = key == "shieldLabel" and -1 or 1
+            region:SetPoint(spec.point, hud, "CENTER", x + side * width / 2, y - 8 * options.scale)
+        end
         return
     end
     -- The absorb label and amount inherit movement through their bar anchor.
@@ -87,6 +132,7 @@ local function PlacePart(region, key, relativeBar, relativeLabel)
 end
 
 local function LayoutParts()
+    LayoutGauge()
     PlacePart(absorbGate, "absorb")
     local clipScale = db.groupOptions.shield.scale
     absorbClip:SetSize(db.width * clipScale, db.barHeight * clipScale)
@@ -131,6 +177,10 @@ local function LayoutParts()
         if spec.independent then
             local frame = ns.Shadowform.GetFrame()
             handle:SetPoint("CENTER", frame, "CENTER"); handle:SetSize(frame:GetWidth(), frame:GetHeight())
+        elseif key == "shield" and Gauge.IsGauge(db.appearance.shieldDisplay) then
+            local size, x, y = GaugeGeometry()
+            handle:SetPoint("CENTER", hud, "CENTER", x, y)
+            handle:SetSize(size, size)
         else
             local point = spec.width and "TOPRIGHT" or "TOPLEFT"
             handle:SetPoint(point, hud, point, offset.x, spec.y + offset.y)
@@ -304,8 +354,9 @@ local function UpdateAbsorb(absorbChanged)
     else
         previousAmount = nil
     end
+    local displayMaximum
     if db.groupOptions.shield.healthScale then
-        bar:SetMinMaxValues(0, UnitHealthMax("player"))
+        displayMaximum = UnitHealthMax("player")
     else
         if not hasReference and Secret(amount) then
             -- Start from the first observed amount, even on a restricted reload.
@@ -313,31 +364,34 @@ local function UpdateAbsorb(absorbChanged)
             SetMaximum(amount)
             awaitingAbsorbReference = true
         end
-        if hasReference then bar:SetMinMaxValues(0, maximum)
-        else bar:SetMinMaxValues(0, 1) end
+        displayMaximum = hasReference and maximum or 1
     end
+    bar:SetMinMaxValues(0, displayMaximum)
     Appearance.SetValue(bar, amount)
     amountText:SetFormattedText("%.0f", amount)
     -- SetValue explicitly accepts secret inputs from tainted addon execution.
     -- A 0..1 native fill clips the display to nothing at zero, or full width
     -- for positive whole-point absorbs. Never evaluate or inspect that fill.
     absorbGate:SetValue(amount, Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.Immediate)
+    if liveGauge.root:IsShown() then Gauge.SetValue(liveGauge, displayMaximum, amount) end
+end
+
+local function PlaceHud()
+    hud:SetSize(db.width, math.max(80, db.barHeight + 61))
+    hud:SetScale(db.scale)
+    hud:ClearAllPoints()
+    hud:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
 end
 
 local function Layout()
     if InCombatLockdown() then pendingLayout = true; return end
     pendingLayout = false
-    hud:SetSize(db.width, math.max(80, db.barHeight + 61))
-    hud:SetScale(db.scale)
-    hud:ClearAllPoints()
-    hud:SetPoint("CENTER", UIParent, "CENTER", db.x, db.y)
+    PlaceHud()
     hud:EnableMouse(not db.locked)
     hud.moveHint:SetShown(not db.locked)
     hud.moveHandle:SetShown(not db.locked)
     LayoutParts()
-    -- Configure native slots through their public API; never hide or inspect
-    -- game-owned aura buttons. The absorb gate is our ordinary wrapper.
-    absorbGate:SetShown(db.groupOptions.shield.enabled)
+    -- Configure native slots through their public API.
     if container then
         for _, key in ipairs({ "weakenedSoul", "shield" }) do
             local ok = pcall(container.SetAuraSlotEnabled, container, key, db.groupOptions[key].enabled)
@@ -438,6 +492,7 @@ local function BuildPreview()
     preview:SetAllPoints()
     preview:SetFrameLevel(bar:GetFrameLevel() + 5)
     preview.absorb, preview.absorbLabel, preview.absorbAmount = BuildAbsorb(preview)
+    preview.gauge = Gauge.Create(preview)
     preview.absorb.fluidDemo = true
     preview.ws = Text(preview, 16, 0.94, 0.88, 0.74, "weakenedSoul")
     preview.ws:SetPoint("TOPLEFT", 0, -4)
@@ -501,13 +556,14 @@ local function BuildHandles()
                 GameTooltip:Hide()
                 ShowSettings(groupKey)
                 local startX, startY = GetCursorPosition()
-                local initialX, initialY = db.groups[groupKey].x, db.groups[groupKey].y
+                local position = db.groups[PositionKey(groupKey)]
+                local initialX, initialY = position.x, position.y
                 self:SetScript("OnUpdate", function()
                     if InCombatLockdown() then self:SetScript("OnUpdate", nil); return end
                     local x, y = GetCursorPosition()
                     local scale = (independent and UIParent or hud):GetEffectiveScale()
-                    db.groups[groupKey].x = initialX + (x - startX) / scale
-                    db.groups[groupKey].y = initialY + (y - startY) / scale
+                    position.x = initialX + (x - startX) / scale
+                    position.y = initialY + (y - startY) / scale
                     LayoutParts()
                 end)
             end)
@@ -529,13 +585,29 @@ local function TickPreview()
     preview.duration:SetValue(30 - elapsed)
     preview.time:SetFormattedText("%.1f", 30 - elapsed)
     local absorb = math.max(0, 1100 - math.floor(elapsed / 2) * 145)
-    preview.absorb:SetShown(shieldEnabled)
+    local gauge = Gauge.IsGauge(db.appearance.shieldDisplay)
+    preview.absorb:SetShown(shieldEnabled and not gauge)
+    preview.gauge.root:SetShown(shieldEnabled and gauge and absorb > 0)
     preview.duration:SetShown(shieldEnabled and absorb > 0)
     preview.label:SetShown(shieldEnabled and absorb > 0)
     preview.time:SetShown(shieldEnabled and absorb > 0)
-    preview.absorb:SetMinMaxValues(0, db.groupOptions.shield.healthScale and 2400 or 1100)
-    Appearance.SetValue(preview.absorb, absorb)
-    preview.absorbAmount:SetFormattedText("%.0f", absorb)
+    local displayMaximum = db.groupOptions.shield.healthScale and 2400 or 1100
+    if gauge then
+        Gauge.SetValue(preview.gauge, displayMaximum, absorb)
+    else
+        preview.absorb:SetMinMaxValues(0, displayMaximum)
+        Appearance.SetValue(preview.absorb, absorb)
+        preview.absorbAmount:SetFormattedText("%.0f", absorb)
+    end
+end
+
+local function RefreshDisplay()
+    Layout(); TickPreview(); UpdateAbsorb()
+end
+
+local function SetShieldDisplay(style)
+    db.appearance.shieldDisplay = style
+    RefreshDisplay()
 end
 
 StopPreview = function()
@@ -593,6 +665,7 @@ local function AddSettingsSlider(panel, key, caption, low, high, step, y, format
         fontSize = "Change the text size for this display group.",
         width = "Change the width of the absorb and shield expiration bars.",
         barHeight = "Change the height of the absorb bar.",
+        gaugeSize = "Change the diameter of the absorb gauge.",
         iconSize = function()
             return selectedGroup == "shadowform" and "Change the icon size for this display group."
                 or "Change the icon size for this display group."
@@ -668,9 +741,12 @@ local function BuildSettingsPanel()
         if selectedGroup == "shadowform" then
             return "Show a popup in combat with green-level enemies or harder. Hides in Shadowform or when combat ends."
         end
-        return selectedGroup == "shield"
-            and "Show your remaining absorption and Power Word: Shield duration bars. Turn this off to hide both bars during play. You can still select this group in Edit Mode to turn it back on."
-            or "Show your personal Weakened Soul countdown and Shield Ready indicator. Turn this off to hide this group during play. You can still select it in Edit Mode to turn it back on."
+        if selectedGroup == "shield" then
+            return Gauge.IsGauge(db.appearance.shieldDisplay)
+                and "Show your absorb gauge and Power Word: Shield duration. You can select this group in Edit Mode to turn it back on."
+                or "Show your remaining absorption and Power Word: Shield duration bars. Turn this off to hide both bars during play. You can still select this group in Edit Mode to turn it back on."
+        end
+        return "Show your personal Weakened Soul countdown and Shield Ready indicator. Turn this off to hide this group during play. You can still select it in Edit Mode to turn it back on."
     end)
     AddSettingsSlider(panel, "groupScale", "Group size", 50, 200, 5, -108, "%d%%",
         function() return db.groupOptions[selectedGroup].scale * 100 end,
@@ -682,6 +758,9 @@ local function BuildSettingsPanel()
         function() return db.width end, function(value) db.width = value end)
     AddSettingsSlider(panel, "barHeight", "Bar height", 12, 40, 1, -258, "%d",
         function() return db.barHeight end, function(value) db.barHeight = value end)
+    AddSettingsSlider(panel, "gaugeSize", "Gauge diameter", 160, 320, 5, -208, "%d",
+        function() return db.groupOptions.shield.gaugeSize end,
+        function(value) db.groupOptions.shield.gaugeSize = value end)
     AddSettingsSlider(panel, "iconSize", "Icon size", 12, 40, 1, -208, "%d",
         function() return db.groupOptions[selectedGroup == "shadowform" and "shadowform" or "weakenedSoul"].iconSize end,
         function(value) if selectedGroup ~= "shield" then db.groupOptions[selectedGroup].iconSize = value end end)
@@ -711,7 +790,11 @@ local function BuildSettingsPanel()
     end)
     Check("showIcon", "Show icon", "Show the icon for this group.")
     Check("invertCountdown", "Invert countdown", "Place the countdown after the text and icon.")
-    Check("healthScale", "Scale absorb bar to maximum health", "On: a full bar equals your maximum health. Off: a new shield starts full.")
+    Check("healthScale", "Scale absorb bar to maximum health", function()
+        return Gauge.IsGauge(db.appearance.shieldDisplay)
+            and "On: a full gauge equals your maximum health. Off: a new shield starts full."
+            or "On: a full bar equals your maximum health. Off: a new shield starts full."
+    end)
     panel.iconStyleLabel = Text(panel, 12); panel.iconStyleLabel:SetText(L["Icon style"])
     for _, choice in ipairs({ {"crossOn", "With cross", true}, {"crossOff", "Without cross", false} }) do
         local key, caption, value = choice[1], choice[2], choice[3]
@@ -741,8 +824,9 @@ local function BuildSettingsPanel()
         for key, value in pairs(groupDefaults[selectedGroup]) do
             db.groupOptions[selectedGroup][key] = value
         end
-        db.groups[selectedGroup] = { x = 0, y = 0 }
-        if selectedGroup == "shield" then db.width, db.barHeight = defaults.width, defaults.barHeight end
+        local positionKey = PositionKey(selectedGroup)
+        db.groups[positionKey] = { x = 0, y = 0 }
+        if positionKey == "shield" then db.width, db.barHeight = defaults.width, defaults.barHeight end
         Layout(); TickPreview(); ShowSettings(selectedGroup)
     end)
     local save = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
@@ -777,16 +861,20 @@ ShowSettings = function(group)
     Place("groupScale", -146, 24); Place("fontSize", -196, 24)
     local shield = selectedGroup == "shield"
     local ready = selectedGroup == "weakenedSoul"
-    if shield then Place("width", -246, 24); Place("barHeight", -296, 24)
+    local gauge = shield and Gauge.IsGauge(db.appearance.shieldDisplay)
+    if gauge then Place("gaugeSize", -246, 24)
+    elseif shield then Place("width", -246, 24); Place("barHeight", -296, 24)
     else Place("iconSize", -246, 24) end
-    local displayY = shield and -346 or -296
+    local displayY = shield and not gauge and -346 or -296
     settingsPanel.displayHeading:ClearAllPoints(); settingsPanel.displayHeading:SetPoint("TOPLEFT", 22, displayY)
     Place("hideText", displayY - 30)
     if selectedGroup ~= "shadowform" then
         Place("keepNumbers", displayY - 60, 36)
         controls.keepNumbers:SetEnabled(db.groupOptions[selectedGroup].hideText)
     end
-    if shield then Place("healthScale", displayY - 102)
+    if shield then
+        controls.healthScale.caption:SetText(L[gauge and "Scale gauge to maximum health" or "Scale absorb bar to maximum health"])
+        Place("healthScale", displayY - 102)
     else Place("showIcon", displayY - (ready and 94 or 66)) end
     settingsPanel.iconStyleLabel:SetShown(ready)
     if ready then
@@ -796,7 +884,7 @@ ShowSettings = function(group)
         controls.crossOff:SetEnabled(db.groupOptions.weakenedSoul.showIcon)
         Place("invertCountdown", -514)
     end
-    settingsPanel:SetHeight(ready and 650 or (shield and 580 or 480))
+    settingsPanel:SetHeight(ready and 650 or (shield and (gauge and 530 or 580) or 480))
     settingsPanel.subtitle:SetText(L[selectedGroup == "shadowform" and "Shadowform reminder"
         or (selectedGroup == "shield" and "Absorb display" or "Shield Ready")])
     updatingControls = false
@@ -854,6 +942,7 @@ local function Initialize()
         or ns.ImportPreviousSettings() or {}
     PriestShieldTrackerDB = db
     Appearance.Init(db)
+    if not Gauge.IsGauge(db.appearance.shieldDisplay) then db.appearance.shieldDisplay = "bar" end
     for key, value in pairs(defaults) do
         if type(db[key]) ~= type(value) then db[key] = value end
     end
@@ -886,6 +975,8 @@ local function Initialize()
         saved.fontSize = math.max(9, math.min(28, saved.fontSize))
         if saved.iconSize then saved.iconSize = math.max(12, math.min(40, saved.iconSize)) end
     end
+    local shield = db.groupOptions.shield
+    shield.gaugeSize = math.max(160, math.min(320, shield.gaugeSize))
     db.appearance.hideText, db.appearance.keepNumbers, db.appearance.healthScale = nil, nil, nil
     if type(db.groups) ~= "table" then
         -- Keep each group's main element where it was placed, then restore
@@ -894,7 +985,7 @@ local function Initialize()
         db.groups = { weakenedSoul = previous.weakenedLabel, shield = previous.absorb }
     end
     db.positions = nil
-    for key in pairs(groupDefaults) do
+    for _, key in ipairs(groupPositions) do
         local position = db.groups[key]
         if type(position) ~= "table" then position = {}; db.groups[key] = position end
         for _, axis in ipairs({ "x", "y" }) do
@@ -935,6 +1026,7 @@ local function Initialize()
     absorbClip:SetPoint("TOPRIGHT", absorbGate:GetStatusBarTexture(), "TOPRIGHT", 0, 0)
     absorbClip:SetClipsChildren(true)
     bar, absorbLabel, amountText = BuildAbsorb(absorbClip)
+    liveGauge = Gauge.Create(liveRoot, true)
     hud.moveHandle = CreateFrame("Frame", nil, hud)
     hud.moveHandle:SetFrameStrata("DIALOG")
     hud.moveHandle:SetSize(ns.IsEnglish and 280 or 420, 20)
@@ -946,7 +1038,7 @@ local function Initialize()
     hud.moveHint = Text(hud.moveHandle, 10, 0.85, 0.8, 0.95)
     hud.moveHint:SetPoint("CENTER")
     hud.moveHint:SetText(L["Move entire display  |  Click a group for settings"])
-    Layout()
+    if InCombatLockdown() then PlaceHud(); LayoutGauge() else Layout() end
     if type(db.reference) == "number" and db.reference > 0 then SetMaximum(db.reference) end
     BuildPreview()
     ns.Execute.Initialize(db)
@@ -982,7 +1074,8 @@ local function Initialize()
                 OpenEditMode(); ShowSettings("weakenedSoul")
             end
         end,
-        layout = function() Layout(); TickPreview(); UpdateAbsorb() end,
+        layout = RefreshDisplay,
+        shieldDisplay = SetShieldDisplay,
     })
 end
 
@@ -1084,6 +1177,14 @@ SlashCmdList.PRIESTSHIELDTRACKER = function(message)
         elseif previewStarted then StopPreview() else StartPreview() end
     elseif command == "glowtest" then
         ns.Execute.TestGlow()
+    elseif command == "gauge" then
+        if argument ~= "bar" and not Gauge.IsGauge(argument) then
+            Print("/pst gauge arcs | halo | crescent | bar")
+            return
+        end
+        SetShieldDisplay(argument)
+        if focusedGroup == "shield" then ShowSettings("shield") end
+        ns.Options.Refresh()
     elseif command == "scale" or command == "width" then
         local value = tonumber(argument)
         local low, high = command == "scale" and 0.5 or 180, command == "scale" and 2 or 500
@@ -1106,17 +1207,17 @@ SlashCmdList.PRIESTSHIELDTRACKER = function(message)
         StopPreview()
         local wasEditing = not db.locked
         for key, value in pairs(defaults) do db[key] = value end
-        for key in pairs(groupDefaults) do db.groups[key] = { x = 0, y = 0 } end
+        for _, key in ipairs(groupPositions) do db.groups[key] = { x = 0, y = 0 } end
         for group, options in pairs(groupDefaults) do
             for key, value in pairs(options) do db.groupOptions[group][key] = value end
         end
         db.executeEnabled = true
         ns.Shadowform.Refresh()
-        db.appearance.style = "liquid"
+        db.appearance.style, db.appearance.shieldDisplay = "liquid", "bar"
         Appearance.Preset("Soul")
         Layout()
         if wasEditing then BeginEditing(editModeActive) end
     else
-        Print("/pst edit | settings | test | calibrate | reset | status | glowdebug")
+        Print("/pst edit | settings | test | gauge | calibrate | reset | status | glowdebug")
     end
 end

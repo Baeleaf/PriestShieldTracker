@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.6
+
+- **New absorb gauges.** Choose Split Arcs, Halo, or Crescent under **Appearance → Shield display**. Preview them in Settings or with `/pst test`. Move and resize the gauges in Edit Mode. Gauge and bar positions are saved separately.
+- **Minimap button visibility.** Middle-click the shield icon to hide it, or use **Show minimap button** at the top of Settings to hide or restore it. Use `/pst settings` to open Settings while the button is hidden.
+- **Simpler minimap tooltip.** Hover over the shield icon to see what left-, right-, and middle-click do.
+- **Minimap icon fix.** The shield icon fits inside its circular border without its corners sticking out.
+
 ## 0.3.5 - November 28, 2026
 
 - Add a Shadowform reminder when fighting green-level enemies or harder without Shadowform. It clears when entering Shadowform or leaving combat. Its Edit Mode group appears only while Shadowform is learned and preserves your saved layout when respeccing.
