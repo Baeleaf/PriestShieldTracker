@@ -14,8 +14,9 @@
 ## Notes-zhTW: 為牧師顯示護盾、吸收量和虛弱靈魂計時。
 ## Author: Baeleaf
 ## X-License: All Rights Reserved
-## Version: 0.3.6
+## Version: 0.3.7
 ## X-Curse-Project-ID: 1805535
+## SavedVariables: PriestShieldTrackerAccountDB
 ## SavedVariablesPerCharacter: PriestShieldTrackerDB
 ## OptionalDeps: SoulShield, Blizzard_AuraContainer, Blizzard_EditMode, Blizzard_ActionBar
 

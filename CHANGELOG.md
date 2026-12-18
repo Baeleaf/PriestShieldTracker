@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.7
+
+- **Customize the minimap and Shield Ready icon.** Choose Power Word: Shield, Weakened Soul, or the custom PST shield under **Customize addon icon** at the bottom of `/pst settings`.
+- Your selection applies to all characters on your account and updates the minimap button, Shield Ready indicator, and previews.
+
 ## 0.3.6
 
 - **New absorb gauges.** Choose Split Arcs, Halo, or Crescent under **Appearance → Shield display**. Preview them in Settings or with `/pst test`. Move and resize the gauges in Edit Mode. Gauge and bar positions are saved separately.

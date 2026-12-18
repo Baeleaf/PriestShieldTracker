@@ -233,8 +233,7 @@ end
 
 local function BuildReadyIcon(parent)
     local icon = parent:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture("Interface\\Icons\\Spell_Holy_PowerWordShield")
-    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    Appearance.AttachAddonIcon(icon)
     local cross = Text(parent, 22, 1, 0.15, 0.15, "weakenedSoul", "cross")
     cross:SetPoint("CENTER", icon, "CENTER", 0, 0)
     cross:SetText("X")
@@ -941,7 +940,8 @@ local function Initialize()
     db = type(PriestShieldTrackerDB) == "table" and PriestShieldTrackerDB
         or ns.ImportPreviousSettings() or {}
     PriestShieldTrackerDB = db
-    Appearance.Init(db)
+    if type(PriestShieldTrackerAccountDB) ~= "table" then PriestShieldTrackerAccountDB = {} end
+    Appearance.Init(db, PriestShieldTrackerAccountDB)
     if not Gauge.IsGauge(db.appearance.shieldDisplay) then db.appearance.shieldDisplay = "bar" end
     for key, value in pairs(defaults) do
         if type(db[key]) ~= type(value) then db[key] = value end

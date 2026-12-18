@@ -1104,6 +1104,75 @@ assert(icon and icon.width == 18 and icon.height == 18)
 assert(mask and mask.allPoints == icon and icon.masks[mask])
 ''')
 
+case("addon icon updates the minimap, live Shield Ready, and previews", r'''
+C_Spell = C_Spell or {}
+function C_Spell.GetSpellTexture(id)
+    if id == 6788 then return 123456 end
+end
+''', r'''
+local panel = PriestShieldTrackerOptions
+local live, minimap, preview
+local auraButton = Find("AuraContainer").slots.weakenedSoul.button
+for region in pairs(appearanceModule.icons) do
+    if region.parent == auraButton then live = region end
+    if region.parent == PriestShieldTrackerMinimapButton then minimap = region end
+    if region.parent.readyIcon == region then preview = region end
+end
+local default = "Interface\\Icons\\Spell_Holy_PowerWordShield"
+local crest = "Interface\\AddOns\\PriestShieldTracker\\Media\\PSTIcon.tga"
+assert(live.asset == default and minimap.asset == default and preview.asset == default)
+Command("settings")
+assert(panel.addonIcon.defaultText == "Power Word: Shield")
+panel.addonIcon.scripts.OnEnter(panel.addonIcon)
+assert(GameTooltip.title == "Customize addon icon")
+assert(GameTooltip.description == "Choose the icon used by the minimap button and Shield Ready indicator")
+assert(panel.hint.text == "Your icon choice applies to all characters.")
+panel.addonIcon:Choose("Weakened Soul")
+assert(PriestShieldTrackerAccountDB.addonIcon == "weakenedSoul" and PriestShieldTrackerDB.appearance.addonIcon == nil)
+assert(live.asset == 123456 and minimap.asset == 123456 and preview.asset == 123456)
+assert(panel.sampleReadyIcon.asset == 123456 and panel.addonIcon.defaultText == "Weakened Soul")
+
+auraRestricted = true
+panel.addonIcon:Choose("PST shield")
+assert(appearanceModule.pending and live.asset == 123456)
+assert(minimap.asset == crest and preview.asset == crest and panel.sampleReadyIcon.asset == crest)
+assert(minimap.texCoord[1] == 0 and minimap.texCoord[2] == 1 and next(minimap.masks))
+auraRestricted = false; Tick(1)
+assert(live.asset == crest)
+panel.resetButton.scripts.OnClick()
+assert(PriestShieldTrackerAccountDB.addonIcon == "pst" and live.asset == crest)
+
+panel.addonIcon:Choose("Power Word: Shield")
+assert(live.asset == default and minimap.texCoord[1] == 0.07)
+''')
+
+case("a second character restores the account icon and resolves the Weakened Soul fallback",
+     'PriestShieldTrackerAccountDB = { addonIcon = "weakenedSoul" }; C_Spell = nil', r'''
+for region in pairs(appearanceModule.icons) do
+    assert(region.asset == "Interface\\Icons\\Spell_Holy_AshesToAshes")
+end
+assert(PriestShieldTrackerOptions.addonIcon.defaultText == "Weakened Soul")
+''')
+
+case("an invalid saved addon icon uses the Power Word Shield default",
+     'PriestShieldTrackerAccountDB = { addonIcon = "unknown" }; PriestShieldTrackerDB = { appearance = { addonIcon = "shield" } }', r'''
+assert(PriestShieldTrackerDB.appearance.addonIcon == nil and PriestShieldTrackerAccountDB.addonIcon == nil)
+assert(PriestShieldTrackerOptions.sampleReadyIcon.asset == "Interface\\Icons\\Spell_Holy_PowerWordShield")
+''')
+
+case("the beta icon migrates to the account while other appearance choices stay on the character",
+     'PriestShieldTrackerDB = { appearance = { addonIcon = "pst", style = "smooth" } }', r'''
+assert(PriestShieldTrackerAccountDB.addonIcon == "pst" and PriestShieldTrackerDB.appearance.addonIcon == nil)
+assert(PriestShieldTrackerOptions.addonIcon.defaultText == "PST shield")
+assert(PriestShieldTrackerDB.appearance.style == "smooth")
+''')
+
+case("a saved account icon takes precedence over another character’s beta choice",
+     'PriestShieldTrackerAccountDB = { addonIcon = "shield" }; PriestShieldTrackerDB = { appearance = { addonIcon = "pst" } }', r'''
+assert(PriestShieldTrackerAccountDB.addonIcon == "shield" and PriestShieldTrackerDB.appearance.addonIcon == nil)
+assert(PriestShieldTrackerOptions.addonIcon.defaultText == "Power Word: Shield")
+''')
+
 case("minimap tooltip and click actions match the visibility setting", "", r'''
 local button = PriestShieldTrackerMinimapButton
 local check = PriestShieldTrackerOptions.showMinimapButton
@@ -1709,7 +1778,7 @@ for locale, dictionary in pairs(localization.dictionaries) do
         assert(Tokens(key) == Tokens(value), locale .. ": " .. key)
         if value:find("??", 1, true) then error("Possible text encoding damage in translation: " .. locale .. ": " .. key) end
     end
-    assert(keys == 157)
+    assert(keys == 162)
 end
 assert(count == 9)
 assert(localization.dictionaries.zhCN["Save"] ~= "Save")
